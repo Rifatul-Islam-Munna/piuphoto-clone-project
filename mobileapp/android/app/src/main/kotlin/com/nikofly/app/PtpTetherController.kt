@@ -69,6 +69,8 @@ internal object PtpShootingSafety {
                 (opcode == 0x9202 && parameters in listOf(listOf(0x12cL, 1L), listOf(0xc8L))) ||
                 (opcode == 0x9209 && parameters in listOf(emptyList(), listOf(0L), listOf(1L)))
             0x04da -> opcode == 0x940a && parameters == listOf(0x08000090L)
+            0x1a98 -> (opcode == 0x9005 && parameters == listOf(0L)) ||
+                (opcode == 0x9006 && parameters.isEmpty())
             else -> false
         }
     }
@@ -210,13 +212,13 @@ internal class PtpTetherController(
                 } catch (error: Exception) {
                     transport?.close(false)
                     activity.runOnUiThread {
-                        if (request.completed.compareAndSet(false, true)) fail(request.result, error)
+                        if (request.completed.compareAndSet(false, true)) fail(request.result, error, request.device)
                         finishPending(request)
                     }
                 }
             }
         } catch (error: RejectedExecutionException) {
-            if (request.completed.compareAndSet(false, true)) fail(request.result, error)
+            if (request.completed.compareAndSet(false, true)) fail(request.result, error, request.device)
             finishPending(request)
         }
     }
@@ -387,10 +389,19 @@ internal class PtpTetherController(
         }
     }
 
-    private fun fail(result: MethodChannel.Result, error: Exception) {
+    private fun fail(result: MethodChannel.Result, error: Exception, device: UsbDevice? = null) {
         val failure = error as? PtpWireException
+        val details = mutableMapOf<String, Any>()
+        failure?.responseCode?.let { details["responseCode"] = it }
+        // Keep the new adapters' USB identity even when open fails before Dart
+        // obtains its connection, so the live reader cannot fall back to import.
+        if (device != null && StrictCameraPtpInterfaces.standardInterfaceOnly(device.vendorId)) {
+            details["vendorId"] = device.vendorId
+            details["productId"] = device.productId
+            details["strictPtpOnly"] = true
+        }
         result.error(failure?.code ?: "PTP_TRANSPORT_FAILED", error.message ?: "The camera operation failed.",
-            failure?.responseCode?.let { mapOf("responseCode" to it) })
+            if (details.isEmpty()) null else details)
     }
 
     private fun event(id: String, type: String, status: String, message: String, code: String? = null) {

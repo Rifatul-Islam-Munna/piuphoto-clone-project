@@ -144,7 +144,7 @@ internal class SimpleUsbCameraReceiver(private val activity: MainActivity) : Eve
             (0 until device.interfaceCount).any {
                 device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE
             } || (device.vendorId in setOf(0x04a9, 0x04b0, 0x054c, 0x04cb,
-                0x04da, 0x07b4, 0x33a2, 0x0a17, 0x25fb) &&
+                0x04da, 0x07b4, 0x33a2, 0x0a17, 0x25fb, 0x1a98, 0x1003, 0x05ca, 0x2756, 0x22db) &&
                 (0 until device.interfaceCount).any { index ->
                     val face = device.getInterface(index)
                     face.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC &&
@@ -222,7 +222,14 @@ internal class SimpleUsbCameraReceiver(private val activity: MainActivity) : Eve
             if (cameras.isEmpty() && blockedStorage.size == 1) {
                 val device = blockedStorage.single()
                 result.error("CAMERA_STORAGE_ONLY",
-                    "Select PC(Tether) or RAW/Control on the camera. AirPix only receives through PTP.",
+                    when (device.vendorId) {
+                        0x1a98 -> "Select Leica PTP USB mode. AirPix does not use Mass Storage."
+                        0x1003 -> "Sigma requires a shooting-capable PTP connection; Mass Storage is not supported."
+                        0x0a17, 0x25fb, 0x05ca -> "Select Pentax / Ricoh PTP USB mode, not Mass Storage."
+                        0x2756 -> "Hasselblad storage mode is not a shooting-capable PTP connection."
+                        0x22db -> "Phase One requires the PTP USB interface, not IQP or Mass Storage."
+                        else -> "Select PC(Tether) or RAW/Control on the camera. AirPix only receives through PTP."
+                    },
                     mapOf("vendorId" to device.vendorId, "productId" to device.productId,
                         "camera" to (device.productName ?: "USB camera"), "transport" to "USB Mass Storage",
                         "strictPtpOnly" to true))

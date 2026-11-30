@@ -7,6 +7,39 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class PtpShootingSafetyTest {
+    @Test fun newStandardPtpAdaptersNeverClaimScsiIqpOrMassStorage() {
+        for (vendor in listOf(0x0a17, 0x25fb, 0x05ca, 0x2756, 0x22db)) {
+            assertTrue(StrictCameraPtpInterfaces.standardInterfaceOnly(vendor))
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(8, 255)))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(255), 255))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6, 8, 255), 255))
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6, 8, 255), 6))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6, 8, 255), 8))
+            for (opcode in listOf(0x100b, 0x100e, 0x1016, 0x9005, 0x901b, 0x9035)) {
+                assertFalse(PtpShootingSafety.isAllowed(opcode, vendor))
+            }
+        }
+        for (pid in listOf(0x0003, 0x000b, 0xffff)) {
+            assertFalse(StrictCameraPtpInterfaces.productPermitsPtp(0x22db, pid))
+        }
+        for (pid in listOf(0x000c, 0x000d)) {
+            assertTrue(StrictCameraPtpInterfaces.productPermitsPtp(0x22db, pid))
+        }
+        assertTrue(StrictCameraPtpInterfaces.productPermitsPtp(0x054c, 0))
+    }
+    @Test fun leicaAndSigmaArePtpOnly() {
+        for (vendor in listOf(0x1a98, 0x1003)) {
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(8, 255)))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8, 255), 255))
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6), 6))
+            assertEquals(vendor == 0x1a98, PtpShootingSafety.isAllowed(0x9005, vendor, listOf(0L)))
+            assertEquals(vendor == 0x1a98, PtpShootingSafety.isAllowed(0x9006, vendor))
+            assertFalse(PtpShootingSafety.isAllowed(0x9005, vendor, listOf(1L)))
+        }
+        for (opcode in listOf(0x9035, 0x901b, 0x901c, 0x901d, 0x903a, 0x100b)) {
+            assertFalse(PtpShootingSafety.isAllowed(opcode, 0x1003))
+        }
+    }
     @Test fun panasonicAndOMNeverClaimStorageOrAmbiguousVendorInterfaces() {
         for (vendor in listOf(0x04da, 0x07b4, 0x33a2)) {
             assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 8, listOf(8, 255)))

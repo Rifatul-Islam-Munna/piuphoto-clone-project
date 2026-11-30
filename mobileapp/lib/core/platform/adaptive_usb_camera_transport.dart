@@ -48,16 +48,33 @@ class AdaptiveUsbCameraTransport implements LiveCameraTransport {
       final name = (details['camera'] ?? details['name'] ?? '')
           .toString()
           .toLowerCase();
-      // These two adapters are explicitly raw-PTP-only. Do not mask an
+      // These adapters are explicitly raw-PTP-only. Do not mask an
       // unsupported shooting connection by reopening the camera catalog.
       if (details['strictPtpOnly'] == true ||
-          const {0x04da, 0x07b4, 0x33a2}.contains(vendor) ||
+          const {
+            0x04da,
+            0x07b4,
+            0x33a2,
+            0x1a98,
+            0x1003,
+            0x0a17,
+            0x25fb,
+            0x05ca,
+            0x2756,
+            0x22db,
+          }.contains(vendor) ||
           (vendor == 0 &&
               (name.contains('panasonic') ||
                   name.contains('lumix') ||
                   name.contains('olympus') ||
                   name.contains('om system') ||
-                  name.contains('omsystem')))) {
+                  name.contains('omsystem') ||
+                  name.contains('leica') ||
+                  name.contains('sigma') ||
+                  name.contains('pentax') ||
+                  name.contains('ricoh') ||
+                  name.contains('hasselblad') ||
+                  name.contains('phase one')))) {
         return false;
       }
     }

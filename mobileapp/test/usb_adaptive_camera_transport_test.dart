@@ -181,7 +181,18 @@ void main() {
   );
 
   test('LUMIX and OM PTP failures never reopen the photo catalog', () async {
-    for (final vendor in [0x04da, 0x07b4, 0x33a2]) {
+    for (final vendor in [
+      0x04da,
+      0x07b4,
+      0x33a2,
+      0x1a98,
+      0x1003,
+      0x0a17,
+      0x25fb,
+      0x05ca,
+      0x2756,
+      0x22db,
+    ]) {
       for (final code in [
         'PTP_INVALID_RESPONSE',
         'PTP_PASSTHROUGH_UNAVAILABLE',

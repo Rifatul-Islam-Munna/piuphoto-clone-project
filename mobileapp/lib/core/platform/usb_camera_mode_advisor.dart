@@ -138,6 +138,10 @@ enum _CameraBrand {
   panasonic,
   olympus,
   pentax,
+  leica,
+  sigma,
+  hasselblad,
+  phaseOne,
   other;
 
   static _CameraBrand identify(String label, int vendor) {
@@ -148,6 +152,12 @@ enum _CameraBrand {
       return sony;
     }
     if (vendor == 0x04cb || name.contains('fuji')) return fuji;
+    if (vendor == 0x1a98 || (vendor == 0 && name.contains('leica'))) {
+      return leica;
+    }
+    if (vendor == 0x1003 || (vendor == 0 && name.contains('sigma'))) {
+      return sigma;
+    }
     if (vendor == 0x04da ||
         name.contains('lumix') ||
         name.contains('panasonic')) {
@@ -159,8 +169,15 @@ enum _CameraBrand {
         name.contains('om system')) {
       return olympus;
     }
+    if (vendor == 0x2756 || (vendor == 0 && name.contains('hasselblad'))) {
+      return hasselblad;
+    }
+    if (vendor == 0x22db || (vendor == 0 && name.contains('phase one'))) {
+      return phaseOne;
+    }
     if (vendor == 0x0a17 ||
         vendor == 0x25fb ||
+        vendor == 0x05ca ||
         name.contains('pentax') ||
         name.contains('ricoh')) {
       return pentax;
@@ -213,6 +230,14 @@ enum _CameraBrand {
       'Pentax/Ricoh: this connection must explicitly support the physical '
           'shutter while using PTP. There is no universal USB setting for '
           'iPhone tethering; Mass Storage/SCSI control is not used.',
+    leica =>
+      'Leica: select PTP USB connection with a writable card, not Apple MFi or Mass Storage. Test the physical shutter after connecting.',
+    sigma =>
+      'Sigma: use a shooting-capable PTP connection only. Camera Control on fp/fp L may disable the body controls; AirPix does not invoke remote capture or reset settings.',
+    hasselblad =>
+      'Hasselblad: USB must expose shooting-capable PTP. Phocus-specific tethering and Mass Storage do not provide the required protocol.',
+    phaseOne =>
+      'Phase One: enable the PTP USB interface if available. IQP-only and Mass Storage modes are not supported by AirPix.',
     other =>
       'Choose the camera model’s shooting-capable PTP/MTP or '
           'tether mode, not Mass Storage or a card reader.',

@@ -3,6 +3,73 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileapp/core/platform/ptp_shooting_safety.dart';
 
 void main() {
+  test(
+    'Pentax, Ricoh, Hasselblad and Phase One use read-only standard PTP',
+    () {
+      for (final vendor in [0x0a17, 0x25fb, 0x05ca, 0x2756, 0x22db]) {
+        for (final opcode in [0x1001, 0x1004, 0x1007, 0x1008, 0x1009, 0x101b]) {
+          expect(PtpShootingSafety.isAllowed(opcode, vendorId: vendor), isTrue);
+        }
+        for (final opcode in [
+          0x100b,
+          0x100e,
+          0x1016,
+          0x9005,
+          0x9006,
+          0x901b,
+          0x9035,
+          0x940a,
+        ]) {
+          expect(
+            PtpShootingSafety.isAllowed(opcode, vendorId: vendor),
+            isFalse,
+          );
+        }
+      }
+    },
+  );
+
+  test(
+    'Only Leica may open and close exact vendor sessions; Sigma takeover is blocked',
+    () {
+      for (final vendor in [
+        0,
+        0x04a9,
+        0x04b0,
+        0x054c,
+        0x04cb,
+        0x04da,
+        0x07b4,
+        0x33a2,
+        0x1a98,
+        0x1003,
+      ]) {
+        expect(
+          PtpShootingSafety.isAllowed(0x9005, vendorId: vendor, params: [0]),
+          vendor == 0x1a98,
+        );
+        expect(
+          PtpShootingSafety.isAllowed(0x9006, vendorId: vendor),
+          vendor == 0x1a98,
+        );
+        expect(
+          PtpShootingSafety.isAllowed(0x9005, vendorId: vendor, params: [1]),
+          isFalse,
+        );
+        expect(
+          PtpShootingSafety.isAllowed(0x9006, vendorId: vendor, params: [0]),
+          isFalse,
+        );
+      }
+      for (final opcode in [0x9035, 0x901b, 0x901c, 0x901d, 0x903a, 0x100b]) {
+        expect(PtpShootingSafety.isAllowed(opcode, vendorId: 0x1003), isFalse);
+      }
+      expect(
+        PtpShootingSafety.isAllowed(0x9004, vendorId: 0x1a98, params: [1]),
+        isFalse,
+      );
+    },
+  );
   test('Fujifilm may only restore body priority, not take PC control', () {
     for (final vendor in [0, 0x04a9, 0x04b0, 0x054c, 0x04cb]) {
       for (final params in [

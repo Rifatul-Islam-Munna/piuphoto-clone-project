@@ -17,7 +17,18 @@ import java.util.concurrent.locks.ReentrantLock
 /** Do not claim ambiguous vendor interfaces alongside MSC for these adapters. */
 internal object StrictCameraPtpInterfaces {
     fun applies(vendorId: Int): Boolean =
-        vendorId == 0x04da || vendorId == 0x07b4 || vendorId == 0x33a2
+        vendorId == 0x04da || vendorId == 0x07b4 || vendorId == 0x33a2 ||
+            vendorId == 0x1a98 || vendorId == 0x1003 ||
+            vendorId == 0x0a17 || vendorId == 0x25fb || vendorId == 0x05ca ||
+            vendorId == 0x2756 || vendorId == 0x22db
+
+    // Only standard still-image endpoints are documented for the new
+    // families. In particular, Phase One vendor interfaces speak IQP.
+    fun standardInterfaceOnly(vendorId: Int): Boolean =
+        vendorId in setOf(0x0a17, 0x25fb, 0x05ca, 0x2756, 0x22db)
+
+    fun productPermitsPtp(vendorId: Int, productId: Int): Boolean =
+        vendorId != 0x22db || productId == 0x000c || productId == 0x000d
 
     fun storageOnly(vendorId: Int, deviceClass: Int, interfaceClasses: List<Int>): Boolean =
         applies(vendorId) &&
@@ -30,6 +41,7 @@ internal object StrictCameraPtpInterfaces {
         if (candidateClass == UsbConstants.USB_CLASS_STILL_IMAGE) return true
         if (candidateClass != UsbConstants.USB_CLASS_VENDOR_SPEC) return false
         if (!applies(vendorId)) return true
+        if (standardInterfaceOnly(vendorId)) return false
         // A vendor bulk endpoint on an MSC composite device is not evidence
         // of PTP. A real still-image interface can still be used independently.
         return deviceClass != UsbConstants.USB_CLASS_MASS_STORAGE &&
@@ -49,6 +61,10 @@ internal class UsbPtpTransport private constructor(
         fun claim(manager: UsbManager, device: UsbDevice): UsbPtpTransport {
             val available = (0 until device.interfaceCount).map { device.getInterface(it) }
             val classes = available.map { it.interfaceClass }
+            if (!StrictCameraPtpInterfaces.productPermitsPtp(device.vendorId, device.productId)) {
+                throw PtpWireException("PTP_INTERFACE_UNAVAILABLE",
+                    "Phase One IQP-only or IQP/storage USB mode is not a PTP connection.", false)
+            }
             if (StrictCameraPtpInterfaces.storageOnly(device.vendorId, device.deviceClass, classes)) {
                 throw PtpWireException("CAMERA_STORAGE_ONLY",
                     "The camera exposes USB Mass Storage, not tethered PTP. Select PC(Tether) or RAW/Control and reconnect.", false)

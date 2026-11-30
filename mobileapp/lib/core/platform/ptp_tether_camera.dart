@@ -21,6 +21,10 @@ enum _TetherFamily {
   panasonic,
   olympus,
   pentax,
+  leica,
+  sigma,
+  hasselblad,
+  phaseOne,
   standard,
 }
 
@@ -99,6 +103,7 @@ class _TetherRun {
   int? fujiUsbMode;
   int? olympusOriginalControlMode;
   bool olympusRestoreRequired = false;
+  bool leicaSession = false;
   bool canReleaseAfterError = false;
   SonyDiagnostics? sonyDiagnostics;
   late final SonyErrorRecovery sonyRecovery;
@@ -355,6 +360,10 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         _TetherFamily.panasonic => 'Panasonic / LUMIX',
         _TetherFamily.olympus => 'OM SYSTEM / Olympus',
         _TetherFamily.pentax => 'Pentax / Ricoh',
+        _TetherFamily.leica => 'Leica',
+        _TetherFamily.sigma => 'Sigma',
+        _TetherFamily.hasselblad => 'Hasselblad',
+        _TetherFamily.phaseOne => 'Phase One',
         _TetherFamily.standard => 'USB camera',
       };
       final monitoring =
@@ -405,10 +414,22 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             'vendorId': connection.vendorId,
             if (run.family == _TetherFamily.panasonic ||
                 run.family == _TetherFamily.olympus ||
+                run.family == _TetherFamily.leica ||
+                run.family == _TetherFamily.sigma ||
+                run.family == _TetherFamily.pentax ||
+                run.family == _TetherFamily.hasselblad ||
+                run.family == _TetherFamily.phaseOne ||
                 const {
                   0x04da,
                   0x07b4,
                   0x33a2,
+                  0x1a98,
+                  0x1003,
+                  0x0a17,
+                  0x25fb,
+                  0x05ca,
+                  0x2756,
+                  0x22db,
                 }.contains(connection.vendorId)) ...{
               'strictPtpOnly': true,
               'productId': connection.productId,
@@ -474,6 +495,12 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     } else if (isFuji) {
       run.family = _TetherFamily.fuji;
       await _prepareFuji(run);
+    } else if (vendor == 0x1a98 || extension == 0xfffc) {
+      run.family = _TetherFamily.leica;
+      await _prepareLeica(run);
+    } else if (vendor == 0x1003 || extension == 0xfffb) {
+      run.family = _TetherFamily.sigma;
+      _prepareSigma(run);
     } else if (vendor == 0x04da ||
         extension == 28 ||
         name.contains('panasonic') ||
@@ -488,8 +515,17 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         name.contains('omsystem')) {
       run.family = _TetherFamily.olympus;
       await _prepareOlympus(run);
+    } else if (vendor == 0x2756 ||
+        (vendor == 0 && name.contains('hasselblad'))) {
+      run.family = _TetherFamily.hasselblad;
+      _prepareHasselblad(run);
+    } else if (vendor == 0x22db ||
+        (vendor == 0 && name.contains('phase one'))) {
+      run.family = _TetherFamily.phaseOne;
+      _preparePhaseOne(run);
     } else if (vendor == 0x0a17 ||
         vendor == 0x25fb ||
+        vendor == 0x05ca ||
         extension == 13 ||
         name.contains('pentax') ||
         name.contains('ricoh')) {
@@ -518,6 +554,64 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       run.hostTransferHandles.clear();
       run.lastCardScan = _now();
     }
+  }
+
+  // libgphoto2: open vendor session, then read refreshed DeviceInfo.
+  Future<void> _prepareLeica(_TetherRun run) async {
+    final connection = run.connection!;
+    if (connection.vendorId != 0x1a98) {
+      throw PlatformException(
+        code: 'TETHER_MODE_UNSUPPORTED',
+        message: 'Leica requires a matching USB PTP identity.',
+      );
+    }
+    final canOpen = run.operations.contains(0x9005);
+    final canClose = run.operations.contains(0x9006);
+    if (canOpen != canClose) {
+      throw PlatformException(
+        code: 'TETHER_MODE_UNSUPPORTED',
+        message: 'Leica does not expose a reversible vendor session.',
+      );
+    }
+    if (canOpen) {
+      run.leicaSession = true;
+      await _command(run, 0x9005, params: [0]);
+      _checkActive(run);
+      final reply = await _command(run, 0x1001);
+      run.info = PtpTetherCodec.decodeDeviceInfo(reply.data);
+      run.operations
+        ..clear()
+        ..addAll(run.info!.operations);
+    }
+    _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+    if (connection.physicalShutter != 'supported' &&
+        !(run.operations.contains(0x100e) &&
+            run.info!.events.contains(0x4002))) {
+      throw PlatformException(
+        code: 'TETHER_MODE_UNSUPPORTED',
+        message: 'Select a shooting-capable Leica PTP mode, not Mass Storage.',
+      );
+    }
+  }
+
+  // Sigma ConfigApi resets settings and locks body controls on tested fp L.
+  // Do not invoke ConfigApi, Snap, SetCamOpPermission or ClearImageDB.
+  void _prepareSigma(_TetherRun run) {
+    final connection = run.connection!;
+    final standardShooting =
+        run.operations.contains(0x100e) &&
+        run.info!.events.contains(0x4002) &&
+        !run.operations.contains(0x9035);
+    if (connection.vendorId != 0x1003 ||
+        (connection.physicalShutter != 'supported' && !standardShooting)) {
+      throw PlatformException(
+        code: 'TETHER_CAMERA_UNSUPPORTED',
+        message:
+            'Sigma physical-shutter PTP is not confirmed in this USB mode. '
+            'AirPix will not take over the shutter or switch to storage.',
+      );
+    }
+    _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
   }
 
   Future<void> _preparePanasonic(_TetherRun run) async {
@@ -761,17 +855,57 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     }
   }
 
+  // These camera families have no verified passive vendor PTP handshake.
+  // Require actual standard PTP file operations AND shooting evidence.
+  // GetObject/StorageIDs alone are not evidence of live shooting.
+  bool _hasStandardShootingEvidence(_TetherRun run) =>
+      run.connection!.physicalShutter == 'supported' ||
+      (run.connection!.physicalShutter != 'unsupported' &&
+          run.operations.contains(0x100e) &&
+          run.info!.events.contains(0x4002));
+
   void _preparePentax(_TetherRun run) {
-    // pkTriggerCord's vendor protocol uses SCSI over Mass Storage, not PTP.
-    // It cannot be implemented by relabelling an iPhone card importer.
-    if (run.connection!.physicalShutter != 'supported') {
+    // libgphoto2/camlibs/pentax and pkTriggerCord use USB SCSI. Their
+    // separate ptp2/cameras/pentax-k3-2.txt records file-only PTP.
+    // Do not reuse SCSI commands or assume these PIDs imply shooting.
+    if (!_hasStandardShootingEvidence(run)) {
       throw PlatformException(
         code: 'TETHER_CAMERA_UNSUPPORTED',
         message:
-            'Pentax / Ricoh USB live shooting is not verified for this '
-            'connection. Its documented Pentax SCSI tether protocol requires '
-            'Mass Storage, which AirPix never enables. PTP/MTP file access '
-            'alone does not prove that you can keep shooting.',
+            'Pentax / Ricoh: this USB PTP mode does not demonstrate '
+            'live shooting. Select PTP in the camera USB menu, not MSC. '
+            'AirPix does not use the Pentax SCSI/Mass Storage driver.',
+      );
+    }
+    _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+  }
+
+  void _prepareHasselblad(_TetherRun run) {
+    // No verified public Phocus USB PTP vendor driver was found. Never
+    // negotiate proprietary opcodes from another manufacturer.
+    if (!_hasStandardShootingEvidence(run)) {
+      throw PlatformException(
+        code: 'TETHER_CAMERA_UNSUPPORTED',
+        message:
+            'Hasselblad: the camera has not exposed shooting-capable '
+            'PTP. Phocus tethering and Mass Storage are not PTP evidence.',
+      );
+    }
+    _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+  }
+
+  void _preparePhaseOne(_TetherRun run) {
+    // Phase One CameraSDK Linux troubleshooting documents 22db:000c
+    // (IQP+PTP) and 22db:000d (IQP+PTP+MSC). IQP itself is not PTP.
+    final connection = run.connection!;
+    if (connection.vendorId != 0x22db ||
+        !const {0x000c, 0x000d}.contains(connection.productId) ||
+        !_hasStandardShootingEvidence(run)) {
+      throw PlatformException(
+        code: 'TETHER_CAMERA_UNSUPPORTED',
+        message:
+            'Phase One: a shooting-capable USB PTP interface is required. '
+            'IQP-only and Mass Storage modes are not supported by AirPix.',
       );
     }
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
@@ -1365,7 +1499,12 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
               id != 0xffffffff &&
               (run.family != _TetherFamily.fuji || id != 0x10000002) &&
               ((run.family != _TetherFamily.panasonic &&
-                      run.family != _TetherFamily.olympus) ||
+                      run.family != _TetherFamily.olympus &&
+                      run.family != _TetherFamily.leica &&
+                      run.family != _TetherFamily.sigma &&
+                      run.family != _TetherFamily.pentax &&
+                      run.family != _TetherFamily.hasselblad &&
+                      run.family != _TetherFamily.phaseOne) ||
                   id != 0x80000001),
         )
         .toSet();
@@ -1545,6 +1684,17 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             return;
           }
           if (packet.code == 0x4004 || packet.code == 0x4005) {
+            if (run.ready && run.family == _TetherFamily.leica) {
+              _reportPollError(
+                run,
+                PlatformException(
+                  code: 'CAMERA_STORAGE_CHANGED',
+                  message:
+                      'Leica camera storage changed. Closing its vendor session safely.',
+                ),
+              );
+              return;
+            }
             if (run.ready) {
               run.disconnected = true;
               run.timer?.cancel();
@@ -1647,7 +1797,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       run.canReleaseAfterError =
           sonyRecoveryRequired ||
           code == 'TETHER_MODE_CHANGED' ||
-          code == 'PTP_SHOOTING_COMMAND_BLOCKED';
+          code == 'PTP_SHOOTING_COMMAND_BLOCKED' ||
+          (run.family == _TetherFamily.leica &&
+              code == 'CAMERA_STORAGE_CHANGED');
       run.disconnected = true;
       run.timer?.cancel();
       _emit(run, 'disconnected', message, code: code);
@@ -1737,6 +1889,10 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       case _TetherFamily.panasonic:
       case _TetherFamily.olympus:
       case _TetherFamily.pentax:
+      case _TetherFamily.leica:
+      case _TetherFamily.sigma:
+      case _TetherFamily.hasselblad:
+      case _TetherFamily.phaseOne:
       case _TetherFamily.standard:
         break;
     }
@@ -1963,7 +2119,12 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     _checkActive(run);
     final info = metadata.info;
     if ((run.family == _TetherFamily.panasonic ||
-            run.family == _TetherFamily.olympus) &&
+            run.family == _TetherFamily.olympus ||
+            run.family == _TetherFamily.leica ||
+            run.family == _TetherFamily.sigma ||
+            run.family == _TetherFamily.pentax ||
+            run.family == _TetherFamily.hasselblad ||
+            run.family == _TetherFamily.phaseOne) &&
         info.storage == 0x80000001) {
       // Upstream excludes the virtual SDRAM store from normal card listing.
       // Catalog and event hints must not reintroduce its preview/RAM objects.
@@ -1980,7 +2141,13 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       run.eventHandles.remove(handle);
       return;
     }
-    if (!_isPhoto(info)) {
+    final extension = info.name.split('.').last.toLowerCase();
+    final mediumFormatRaw =
+        info.format != 0x3001 &&
+        ((run.family == _TetherFamily.hasselblad &&
+                const {'3fr', 'fff'}.contains(extension)) ||
+            (run.family == _TetherFamily.phaseOne && extension == 'iiq'));
+    if (!_isPhoto(info) && !mediumFormatRaw) {
       if (info.format == 0x3001 ||
           const {
             'mp4',
@@ -2342,6 +2509,13 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       // bytes into an in-flight PTP data stream.
     }
     PlatformException? releaseFailure;
+    if (run.leicaSession && !idle && !run.disconnected) {
+      releaseFailure = PlatformException(
+        code: 'TETHER_RELEASE_INCOMPLETE',
+        message:
+            'Leica USB transaction did not finish before release. Unplug and check the camera controls.',
+      );
+    }
     if (run.olympusRestoreRequired && !idle && !run.disconnected) {
       releaseFailure = PlatformException(
         code: 'TETHER_RELEASE_INCOMPLETE',
@@ -2390,6 +2564,24 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             message:
                 'OM camera control restoration could not be confirmed. '
                 'Unplug USB and check the camera screen and physical controls.',
+          );
+        }
+      }
+      if (run.leicaSession && rollbackStreamUsable) {
+        try {
+          await _command(
+            run,
+            0x9006,
+            duringClose: true,
+          ).timeout(const Duration(seconds: 2));
+          run.leicaSession = false;
+        } catch (_) {
+          rollbackStreamUsable = false;
+          releaseFailure = PlatformException(
+            code: 'TETHER_RELEASE_INCOMPLETE',
+            message:
+                'Leica vendor-session release could not be confirmed. '
+                'Unplug USB and check physical camera controls.',
           );
         }
       }

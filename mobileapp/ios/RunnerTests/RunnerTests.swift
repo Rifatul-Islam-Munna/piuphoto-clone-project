@@ -138,6 +138,44 @@ class RunnerTests: XCTestCase {
     }
   }
 
+  func testLeicaAndSigmaPTPOnly() {
+    for vendor in [0x1A98, 0x1003] {
+      XCTAssertNotNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: vendor))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+        transport: "MSC", hasOpenSession: true, acceptsPTP: true))
+      XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+        transport: "USB", hasOpenSession: true, acceptsPTP: true))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+        transport: "USB", hasOpenSession: true, acceptsPTP: false))
+      XCTAssertEqual(PtpShootingSafety.isAllowed(0x9005, vendorID: vendor, parameters: [0]), vendor == 0x1A98)
+      XCTAssertEqual(PtpShootingSafety.isAllowed(0x9006, vendorID: vendor), vendor == 0x1A98)
+      XCTAssertFalse(PtpShootingSafety.isAllowed(0x9005, vendorID: vendor, parameters: [1]))
+    }
+    let blockedSigmaOperations: [UInt16] = [0x9035, 0x901B, 0x901C, 0x901D, 0x903A, 0x100B]
+    for opcode in blockedSigmaOperations {
+      XCTAssertFalse(PtpShootingSafety.isAllowed(opcode, vendorID: 0x1003))
+    }
+  }
+  func testPentaxHasselbladPhaseOnePTPOnly() {
+    for vendor in [0x0A17, 0x25FB, 0x05CA, 0x2756, 0x22DB] {
+      XCTAssertNotNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: vendor))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+        transport: "Mass Storage", hasOpenSession: true, acceptsPTP: true))
+      XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+        transport: "USB", hasOpenSession: true, acceptsPTP: true))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+        transport: "USB", hasOpenSession: true, acceptsPTP: false))
+      let blocked: [UInt16] = [0x100B, 0x100E, 0x1016, 0x9005, 0x901B, 0x9035]
+      for opcode in blocked { XCTAssertFalse(PtpShootingSafety.isAllowed(opcode, vendorID: vendor)) }
+    }
+    for product in [0x0003, 0x000B, 0xFFFF] {
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.productPermitsPtp(vendorID: 0x22DB, productID: product))
+    }
+    for product in [0x000C, 0x000D] {
+      XCTAssertTrue(WiredCameraLiveTransportPolicy.productPermitsPtp(vendorID: 0x22DB, productID: product))
+    }
+    XCTAssertTrue(WiredCameraLiveTransportPolicy.productPermitsPtp(vendorID: 0x054C, productID: 0))
+  }
   func testLiveUsbModePreflightRejectsOnlyExplicitImportModes() {
     for transport in ["USB Mass Storage", "MassStorage(MSC)", "PC(Storage)",
                       "Card Reader", "USB Streaming", "exFAT"] {

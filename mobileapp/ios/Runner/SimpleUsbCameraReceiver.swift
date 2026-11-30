@@ -686,6 +686,11 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
     if transport.contains("network") || transport.contains("wifi") ||
        transport.contains("wireless") || transport.contains("tcp") { return }
     let strict = tetherMode && WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: Int(found.usbVendorID)) != nil
+    if strict && !WiredCameraLiveTransportPolicy.productPermitsPtp(
+      vendorID: Int(found.usbVendorID), productID: Int(found.usbProductID)) {
+      abort("PTP_INTERFACE_UNAVAILABLE", "Phase One is in IQP-only or IQP/storage USB mode. Enable the PTP interface and reconnect.", detected: found)
+      return
+    }
     if WiredCameraLiveTransportPolicy.isKnownImportOnly(found.transportType) ||
        (strict && WiredCameraLiveTransportPolicy.isStrictPtpImportOnly(found.transportType)) {
       abort("CAMERA_STORAGE_ONLY", "Camera is exposing only USB storage. Disconnect and choose a shooting-compatible USB mode.", detected: found)
@@ -710,9 +715,22 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
     if let id = sessionId {
       let message: String
       if strict {
-        message = found.usbVendorID == 0x04DA
-          ? "LUMIX did not expose USB PTP to iOS. Select PC(Tether) and card recording, unlock the iPhone, then reconnect."
-          : "OM SYSTEM did not expose USB PTP to iOS. Select RAW/Control and card recording, unlock the iPhone, then reconnect."
+        switch found.usbVendorID {
+        case 0x04DA:
+          message = "LUMIX did not expose USB PTP to iOS. Select PC(Tether) and card recording, unlock the iPhone, then reconnect."
+        case 0x1A98:
+          message = "Leica did not expose USB PTP to iOS. Select PTP rather than Apple MFi or Mass Storage, unlock the iPhone, then reconnect."
+        case 0x1003:
+          message = "Sigma did not expose USB PTP to iOS. A shooting-capable PTP connection is required; Mass Storage and remote-shutter takeover are not used."
+        case 0x0A17, 0x25FB, 0x05CA:
+          message = "Pentax / Ricoh did not expose USB PTP to iOS. Select PTP on the camera, not MSC."
+        case 0x2756:
+          message = "Hasselblad did not expose shooting-capable USB PTP to iOS. Phocus and Mass Storage are not interchangeable with PTP."
+        case 0x22DB:
+          message = "Phase One did not expose USB PTP to iOS. IQP-only and Mass Storage modes are not supported."
+        default:
+          message = "OM SYSTEM did not expose USB PTP to iOS. Select RAW/Control and card recording, unlock the iPhone, then reconnect."
+        }
       } else {
         message = tetherMode && found.usbVendorID == 0x04CB
           ? "Fujifilm did not expose USB PTP to iOS. Select USB TETHER SHOOTING AUTO/FIXED (USB transport), unlock the iPhone and reconnect."

@@ -464,14 +464,25 @@ final class PtpTetherStagingStore {
 /// storage/streaming connection. Plain USB, PTP, MTP or File Transfer labels
 /// are NOT sufficient to decide whether the physical shutter works.
 enum WiredCameraLiveTransportPolicy {
-  // This policy is deliberately restricted to the two new tether adapters.
+  // This policy applies only to explicitly opted-in tether adapters.
   // A PTP-capable USB device may report "MTP"; that label alone is not MSC.
   static func strictPtpBrand(vendorID: Int) -> String? {
     switch vendorID {
     case 0x04DA: return "Panasonic / LUMIX"
     case 0x07B4, 0x33A2: return "Olympus / OM SYSTEM"
+    case 0x1A98: return "Leica"
+    case 0x1003: return "Sigma"
+    case 0x0A17, 0x25FB, 0x05CA: return "Pentax / Ricoh"
+    case 0x2756: return "Hasselblad"
+    case 0x22DB: return "Phase One"
     default: return nil
     }
+  }
+
+  static func productPermitsPtp(vendorID: Int, productID: Int) -> Bool {
+    // Official Phase One USB modes: IQP + PTP (000C) and IQP + PTP + MSC (000D).
+    // IQP-only (0003) and IQP + MSC (000B) are not PTP.
+    vendorID != 0x22DB || productID == 0x000C || productID == 0x000D
   }
 
   static func isStrictPtpImportOnly(_ transport: String?) -> Bool {
@@ -570,6 +581,9 @@ enum PtpShootingSafety {
         (opcode == 0x9209 && (parameters.isEmpty || parameters == [0] || parameters == [1]))
     case 0x04DA:
       return opcode == 0x940A && parameters == [0x08000090]
+    case 0x1A98:
+      return (opcode == 0x9005 && parameters == [0]) ||
+        (opcode == 0x9006 && parameters.isEmpty)
     default: return false
     }
   }
@@ -786,9 +800,11 @@ final class PtpTetherTransport {
     let command = commands.removeFirst()
     active = command
     // LiveTether uses ImageCaptureCore's USB PTP capability as the native
-    // transport gate. Never send a Panasonic/OM command into a storage
+    // transport gate. Never send a strict-PTP camera command into a storage
     // interface or after ImageCaptureCore has withdrawn PTP access.
-    guard WiredCameraLiveTransportPolicy.permitsStrictPtp(
+    guard WiredCameraLiveTransportPolicy.productPermitsPtp(
+      vendorID: Int(camera.usbVendorID), productID: Int(camera.usbProductID)),
+      WiredCameraLiveTransportPolicy.permitsStrictPtp(
       vendorID: Int(camera.usbVendorID), transport: camera.transportType,
       hasOpenSession: camera.hasOpenSession,
       acceptsPTP: camera.capabilities.contains(

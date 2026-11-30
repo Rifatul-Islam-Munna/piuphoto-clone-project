@@ -117,6 +117,9 @@ class PtpShootingSafety {
             (opcode == 0x9209 && (params.isEmpty || exact([0]) || exact([1])));
       case 0x04da:
         return opcode == 0x940a && exact([0x08000090]);
+      case 0x1a98:
+        return (opcode == 0x9005 && exact([0])) ||
+            (opcode == 0x9006 && params.isEmpty);
       default:
         return false;
     }

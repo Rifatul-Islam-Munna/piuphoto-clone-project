@@ -12,6 +12,325 @@ import 'package:mobileapp/core/platform/ptp_tether_link.dart';
 import 'package:mobileapp/core/platform/usb_camera_mode_advisor.dart';
 
 void main() {
+  for (final entry in [
+    (0x25fb, 0x0179, 'PENTAX K-1', 'NEW.PEF'),
+    (0x25fb, 0x210f, 'RICOH GR III', 'NEW.DNG'),
+    (0x05ca, 0x0325, 'RICOH Caplio GX', 'NEW.JPG'),
+    (0x2756, 0x0002, 'Hasselblad X1D', 'NEW.3FR'),
+    (0x2756, 0x0002, 'Hasselblad X1D', 'NEW.FFF'),
+    (0x22db, 0x000c, 'Phase One IQ4', 'NEW.IIQ'),
+    (0x22db, 0x000d, 'Phase One IQ4', 'NEW.IIQ'),
+  ]) {
+    test(
+      'Standard PTP adapter ${entry.$3} / ${entry.$4} / ${entry.$2} receives a new shot and preserves originals',
+      () async {
+        final link = _CameraLink(_Brand.unknown)
+          ..vendorIdOverride = entry.$1
+          ..productId = entry.$2
+          ..model = entry.$3
+          ..additionalOperations.add(0x100e);
+        final camera = _transport(link);
+        addTearDown(() async {
+          await camera.stop('new-family');
+          await link.dispose();
+        });
+        link.addCard(10, const _Photo('OLD.JPG', 24));
+        final session = await camera.start('new-family');
+        expect(session.baselineCount, 1);
+        expect(await camera.pending('new-family'), isEmpty);
+        link.addCard(11, _Photo(entry.$4, 32));
+        final shot = (await camera.pending('new-family')).single;
+        expect(shot.name, entry.$4);
+        await camera.download('new-family', shot.id);
+        await camera.acknowledge('new-family', [shot.id]);
+        expect(link.downloads.single.handle, 11);
+        expect(await camera.pending('new-family'), isEmpty);
+        expect(
+          link.calls.every(
+            (c) => const {
+              0x1001,
+              0x1004,
+              0x1007,
+              0x1008,
+              0x1009,
+              0x101b,
+            }.contains(c.opcode),
+          ),
+          isTrue,
+        );
+        _expectNoCaptureOrLock(link);
+      },
+    );
+  }
+
+  for (final entry in [
+    (0x0a17, 0x00f7),
+    (0x25fb, 0x0179),
+    (0x05ca, 0x0325),
+    (0x2756, 0x0002),
+    (0x22db, 0x000c),
+  ]) {
+    test('PTP file import alone is insufficient for ${entry.$1}', () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = entry.$1
+        ..productId = entry.$2;
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('import-only'),
+        _error('TETHER_CAMERA_UNSUPPORTED'),
+      );
+      expect(link.calls.map((c) => c.opcode), [0x1001]);
+      expect(link.closed, ['import-only']);
+    });
+  }
+
+  for (final pid in [0x0003, 0x000b, 0xffff]) {
+    test(
+      'Phase One rejects non-PTP product $pid despite shutter hint',
+      () async {
+        final link = _CameraLink(_Brand.unknown)
+          ..vendorIdOverride = 0x22db
+          ..productId = pid
+          ..physicalShutter = 'supported';
+        final camera = _transport(link);
+        addTearDown(link.dispose);
+        await expectLater(
+          camera.start('iqp-only'),
+          _error('TETHER_CAMERA_UNSUPPORTED'),
+        );
+        expect(link.calls.map((c) => c.opcode), [0x1001]);
+      },
+    );
+  }
+
+  for (final vendor in [0x25fb, 0x2756, 0x22db]) {
+    test(
+      'New standard adapters ignore RAM-only preview storage: $vendor',
+      () async {
+        final link = _CameraLink(_Brand.unknown)
+          ..vendorIdOverride = vendor
+          ..productId = 0x000c
+          ..physicalShutter = 'supported'
+          ..storages.clear()
+          ..addCard(
+            9,
+            const _Photo('PREVIEW.JPG', 24, storage: 0x80000001),
+            storage: 0x80000001,
+          );
+        final camera = _transport(link);
+        addTearDown(link.dispose);
+        await expectLater(
+          camera.start('virtual-only'),
+          _error('TETHER_CARD_RECORDING_REQUIRED'),
+        );
+        expect(link.calls.where((c) => c.opcode == 0x1007), isEmpty);
+      },
+    );
+  }
+
+  test(
+    'Leica card removal closes the vendor session without deleting originals',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1a98
+        ..additionalOperations.addAll([0x9005, 0x9006, 0x100e]);
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await camera.start('leica-card-removed');
+      link.eventsController.add({
+        'sessionId': 'leica-card-removed',
+        'type': 'ptpEvent',
+        'data': _usbEvent(0x4005, 1),
+      });
+      await camera.stop('leica-card-removed');
+      expect(link.leicaOpened, isFalse);
+      expect(link.calls.last.opcode, 0x9006);
+    },
+  );
+
+  test(
+    'Sigma standard shooting capabilities permit read-only receiving on Android',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1003
+        ..additionalOperations.add(0x100e);
+      final camera = _transport(link);
+      addTearDown(() async {
+        await camera.stop('sigma-std');
+        await link.dispose();
+      });
+      final session = await camera.start('sigma-std');
+      expect(session.physicalShutter, 'unknown');
+      link.addCard(7, const _Photo('NEW.DNG', 24));
+      final shot = (await camera.pending('sigma-std')).single;
+      expect(shot.name, 'NEW.DNG');
+      expect(link.calls.every((c) => c.opcode < 0x2000), isTrue);
+    },
+  );
+
+  for (final vendor in [0x1a98, 0x1003]) {
+    test('PTP-only $vendor refuses a virtual store without a card', () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = vendor
+        ..physicalShutter = 'supported'
+        ..storages.clear()
+        ..addCard(
+          7,
+          const _Photo('PREVIEW.JPG', 24, storage: 0x80000001),
+          storage: 0x80000001,
+        );
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('virtual'),
+        _error('TETHER_CARD_RECORDING_REQUIRED'),
+      );
+      expect(link.calls.where((c) => c.opcode == 0x1007), isEmpty);
+      expect(link.downloads, isEmpty);
+    });
+  }
+
+  test(
+    'Leica opens its vendor session, refreshes capabilities and transfers physical shots',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1a98
+        ..model = 'LEICA Q3'
+        ..additionalOperations.addAll([0x9005, 0x9006, 0x100e])
+        ..unavailableOperations.addAll([0x1004, 0x1007, 0x1008, 0x1009])
+        ..leicaStorageAfterOpen = true;
+      final camera = _transport(link);
+      addTearDown(() async {
+        await camera.stop('leica');
+        await link.dispose();
+      });
+      link.addCard(1, const _Photo('OLD.DNG', 24));
+      final session = await camera.start('leica');
+      expect(session.baselineCount, 1);
+      expect(link.calls.take(3).map((c) => c.opcode), [0x1001, 0x9005, 0x1001]);
+      link.addCard(2, const _Photo('NEW.DNG', 32));
+      final shot = (await camera.pending('leica')).single;
+      expect(shot.name, 'NEW.DNG');
+      await camera.download('leica', shot.id);
+      await camera.acknowledge('leica', [shot.id]);
+      expect(await camera.pending('leica'), isEmpty);
+      await camera.stop('leica');
+      expect(link.leicaOpened, isFalse);
+      expect(link.calls.last.opcode, 0x9006);
+      _expectNoCaptureOrLock(link);
+    },
+  );
+
+  test(
+    'Leica standard PTP requires shooting evidence and never guesses vendor commands',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1a98
+        ..model = 'LEICA M9'
+        ..additionalOperations.add(0x100e);
+      final camera = _transport(link);
+      addTearDown(() async {
+        await camera.stop('leica-std');
+        await link.dispose();
+      });
+      await camera.start('leica-std');
+      link.addCard(3, const _Photo('NEW.JPG', 24));
+      expect((await camera.pending('leica-std')).single.name, 'NEW.JPG');
+      await camera.stop('leica-std');
+      expect(
+        link.calls.where((c) => c.opcode == 0x9005 || c.opcode == 0x9006),
+        isEmpty,
+      );
+    },
+  );
+
+  test('Leica incomplete vendor handshake fails before any write', () async {
+    final link = _CameraLink(_Brand.unknown)
+      ..vendorIdOverride = 0x1a98
+      ..additionalOperations.add(0x9005);
+    final camera = _transport(link);
+    addTearDown(link.dispose);
+    await expectLater(
+      camera.start('leica-half'),
+      _error('TETHER_MODE_UNSUPPORTED'),
+    );
+    expect(link.calls.map((c) => c.opcode), [0x1001]);
+    expect(link.closed, ['leica-half']);
+  });
+
+  test(
+    'Leica missing post-open card storage still releases vendor session',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1a98
+        ..additionalOperations.addAll([0x9005, 0x9006, 0x100e])
+        ..storages.clear();
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('leica-no-card'),
+        _error('TETHER_CARD_RECORDING_REQUIRED'),
+      );
+      expect(link.leicaOpened, isFalse);
+      expect(link.calls.last.opcode, 0x9006);
+      expect(link.closed, ['leica-no-card']);
+    },
+  );
+
+  test('Leica failed vendor close reports an error and closes USB', () async {
+    final link = _CameraLink(_Brand.unknown)
+      ..vendorIdOverride = 0x1a98
+      ..additionalOperations.addAll([0x9005, 0x9006, 0x100e])
+      ..leicaCloseRejection = 0x2002;
+    final camera = _transport(link);
+    addTearDown(link.dispose);
+    await camera.start('leica-close');
+    await expectLater(
+      camera.stop('leica-close'),
+      _error('TETHER_RELEASE_INCOMPLETE'),
+    );
+    expect(link.closed, ['leica-close']);
+  });
+
+  test(
+    'Sigma fp control protocol is never initialized by passive receiver',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1003
+        ..model = 'SIGMA fp L'
+        ..additionalOperations.addAll([0x9035, 0x901b, 0x901c, 0x100e]);
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('sigma-locked'),
+        _error('TETHER_CAMERA_UNSUPPORTED'),
+      );
+      expect(link.calls.map((c) => c.opcode), [0x1001]);
+      expect(link.closed, ['sigma-locked']);
+    },
+  );
+
+  test(
+    'Sigma confirmed standard PTP receives card photos without vendor writes',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1003
+        ..physicalShutter = 'supported';
+      final camera = _transport(link);
+      addTearDown(() async {
+        await camera.stop('sigma');
+        await link.dispose();
+      });
+      await camera.start('sigma');
+      link.addCard(4, const _Photo('SIGMA.DNG', 32));
+      final shot = (await camera.pending('sigma')).single;
+      await camera.download('sigma', shot.id);
+      await camera.acknowledge('sigma', [shot.id]);
+      expect(link.calls.every((c) => c.opcode < 0x2000), isTrue);
+      expect(await camera.pending('sigma'), isEmpty);
+    },
+  );
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
@@ -3063,6 +3382,10 @@ class _CameraLink implements PtpTetherLink {
   final metadataGates = <int, Completer<void>>{};
   void Function(int handle)? onMetadataRequest;
   final unavailableOperations = <int>{};
+  final additionalOperations = <int>{};
+  int? leicaCloseRejection;
+  bool leicaOpened = false;
+  bool leicaStorageAfterOpen = false;
   final hiddenOperations = <int>{};
   final storages = <int, List<int>>{1: []};
   final objects = <int, _Photo>{};
@@ -3129,6 +3452,7 @@ class _CameraLink implements PtpTetherLink {
       0x1015,
       0x1016,
     },
+    ...additionalOperations,
   }.difference(unavailableOperations);
 
   void addCard(int handle, _Photo photo, {int storage = 1}) {
@@ -3188,6 +3512,22 @@ class _CameraLink implements PtpTetherLink {
     switch (opcode) {
       case 0x1001:
         return _ok(_deviceInfo());
+      case 0x9005:
+        expect(vendorIdOverride, 0x1a98);
+        expect(params, [0]);
+        leicaOpened = true;
+        if (leicaStorageAfterOpen) {
+          unavailableOperations.removeAll([0x1004, 0x1007, 0x1008, 0x1009]);
+        }
+        return _ok();
+      case 0x9006:
+        expect(vendorIdOverride, 0x1a98);
+        expect(params, isEmpty);
+        if (leicaCloseRejection != null) {
+          return PtpTetherResponse(responseCode: leicaCloseRejection!);
+        }
+        leicaOpened = false;
+        return _ok();
       case 0x1004:
         if (busyStorageResponses > 0) {
           busyStorageResponses--;
