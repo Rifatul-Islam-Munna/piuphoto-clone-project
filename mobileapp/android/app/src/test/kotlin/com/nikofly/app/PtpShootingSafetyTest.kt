@@ -51,6 +51,36 @@ class PtpShootingSafetyTest {
             assertFalse(PtpShootingSafety.isAllowed(opcode, 0x1003))
         }
     }
+    @Test fun sonyAndFujifilmPreferStillImageAndNeverClaimAmbiguousMscInterfaces() {
+        for (vendor in listOf(0x054c, 0x04cb)) {
+            assertTrue(StrictCameraPtpInterfaces.applies(vendor))
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 8, listOf(8)))
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(8)))
+            assertFalse(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(6, 8)))
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6, 8), 6))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6, 8), 255))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8, 255), 255))
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(255), 255))
+        }
+    }
+
+    @Test fun genericPtpBrandsUseOnlyStandardStillImageInterfaces() {
+        // Samsung, Epson, Kodak and unprofiled PTP manufacturers can use the
+        // standard Still Image interface. Their vendor-specific bulk endpoints
+        // are not assumed to speak PTP without a dedicated adapter.
+        for (vendor in listOf(0x04e8, 0x04b8, 0x040a, 0x1234)) {
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(6), 6))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(255), 255))
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 8, listOf(8)))
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(8)))
+            assertFalse(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(6, 8)))
+            assertTrue(PtpShootingSafety.isAllowed(0x1004, vendor))
+            assertTrue(PtpShootingSafety.isAllowed(0x1007, vendor, listOf(1L, 0L, 0L)))
+            assertFalse(PtpShootingSafety.isAllowed(0x100e, vendor))
+            assertFalse(PtpShootingSafety.isAllowed(0x9207, vendor))
+        }
+    }
+
     @Test fun panasonicAndOMNeverClaimStorageOrAmbiguousVendorInterfaces() {
         for (vendor in listOf(0x04da, 0x07b4, 0x33a2)) {
             assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 8, listOf(8, 255)))
@@ -62,7 +92,7 @@ class PtpShootingSafetyTest {
             assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8, 6, 255), 255))
             assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(255), 255))
         }
-        for (other in listOf(0x04a9, 0x04b0, 0x054c, 0x04cb)) {
+        for (other in listOf(0x04a9, 0x04b0)) {
             assertFalse(StrictCameraPtpInterfaces.storageOnly(other, 0, listOf(8, 255)))
             assertTrue(StrictCameraPtpInterfaces.allows(other, 0, listOf(8, 255), 255))
         }
@@ -108,6 +138,11 @@ class PtpShootingSafetyTest {
             Triple(0x54c, 0x9209, listOf<Long>()),
             Triple(0x54c, 0x9209, listOf<Long>(0L)),
             Triple(0x54c, 0x9209, listOf<Long>(1L)),
+            Triple(0x54c, 0x96fe, listOf<Long>(1L, 0xda01L, 0xda01L)),
+            Triple(0x54c, 0x96fe, listOf<Long>(2L, 0xda01L, 0xda01L)),
+            Triple(0x54c, 0x96fe, listOf<Long>(3L, 0xda01L, 0xda01L)),
+            Triple(0x54c, 0x96fd, listOf<Long>(0xc8L)),
+            Triple(0x54c, 0x96f6, listOf<Long>()),
             Triple(0x4da, 0x940a, listOf<Long>(0x8000090L)),
         )
         val vendors = listOf(0, 0x1234, 0x04a9, 0x04b0, 0x054c, 0x04cb, 0x04da, 0x33a2, 0x0a17)
@@ -129,6 +164,12 @@ class PtpShootingSafetyTest {
             Triple(0x54c, 0x9201, listOf<Long>(0x4L, 0x0L, 0x0L)),
             Triple(0x54c, 0x9202, listOf<Long>()),
             Triple(0x54c, 0x9209, listOf<Long>(0x2L)),
+            Triple(0x54c, 0x96fe, listOf<Long>(0L, 0xda01L, 0xda01L)),
+            Triple(0x54c, 0x96fe, listOf<Long>(4L, 0xda01L, 0xda01L)),
+            Triple(0x54c, 0x96fe, listOf<Long>(1L, 0L, 0L)),
+            Triple(0x54c, 0x96fd, listOf<Long>()),
+            Triple(0x54c, 0x96fd, listOf<Long>(0x12cL)),
+            Triple(0x54c, 0x96f6, listOf<Long>(1L)),
         )) {
             assertFalse(PtpShootingSafety.isAllowed(opcode, vendor, params))
         }

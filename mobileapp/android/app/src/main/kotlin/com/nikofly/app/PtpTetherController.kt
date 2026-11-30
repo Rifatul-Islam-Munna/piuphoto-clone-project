@@ -137,7 +137,14 @@ internal object PtpShootingSafety {
             0x054c -> (opcode == 0x9201 &&
                 parameters in listOf(listOf(1L, 0L, 0L), listOf(2L, 0L, 0L), listOf(3L, 0L, 0L))) ||
                 (opcode == 0x9202 && parameters in listOf(listOf(0x12cL, 1L), listOf(0xc8L))) ||
-                (opcode == 0x9209 && parameters in listOf(emptyList(), listOf(0L), listOf(1L)))
+                (opcode == 0x9209 && parameters in listOf(emptyList(), listOf(0L), listOf(1L))) ||
+                (opcode == 0x96fe && parameters in listOf(
+                    listOf(1L, 0xda01L, 0xda01L),
+                    listOf(2L, 0xda01L, 0xda01L),
+                    listOf(3L, 0xda01L, 0xda01L),
+                )) ||
+                (opcode == 0x96fd && parameters == listOf(0xc8L)) ||
+                (opcode == 0x96f6 && parameters.isEmpty())
             0x04da -> opcode == 0x940a && parameters == listOf(0x08000090L)
             0x1a98 -> (opcode == 0x9005 && parameters == listOf(0L)) ||
                 (opcode == 0x9006 && parameters.isEmpty())

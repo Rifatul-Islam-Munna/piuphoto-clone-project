@@ -223,6 +223,8 @@ internal class SimpleUsbCameraReceiver(private val activity: MainActivity) : Eve
                 val device = blockedStorage.single()
                 result.error("CAMERA_STORAGE_ONLY",
                     when (device.vendorId) {
+                        0x054c -> "Sony is exposing MTP/MSC storage, not PC Remote. Select PC Remote / Remote Shooting with the connection method set to USB."
+                        0x04cb -> "Fujifilm is exposing USB storage. Select USB TETHER SHOOTING AUTO/FIXED and a USB power/communication setting that permits communication."
                         0x1a98 -> "Select Leica PTP USB mode. AirPix does not use Mass Storage."
                         0x1003 -> "Sigma requires a shooting-capable PTP connection; Mass Storage is not supported."
                         0x0a17, 0x25fb, 0x05ca -> "Select Pentax / Ricoh PTP USB mode, not Mass Storage."

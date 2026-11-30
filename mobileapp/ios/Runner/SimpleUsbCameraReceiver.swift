@@ -722,6 +722,10 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
       let message: String
       if strict {
         switch found.usbVendorID {
+        case 0x054C:
+          message = "Sony did not expose USB PTP to iOS. Select PC Remote / Remote Shooting, set the connection method to USB, disable MTP/MSC/USB Streaming, unlock the iPhone, then reconnect."
+        case 0x04CB:
+          message = "Fujifilm did not expose USB PTP to iOS. Select USB TETHER SHOOTING AUTO/FIXED and USB POWER SUPPLY/COMM SETTING AUTO or POWER SUPPLY OFF/COMM ON, unlock the iPhone, then reconnect."
         case 0x04DA:
           message = "LUMIX did not expose USB PTP to iOS. Select PC(Tether) and card recording, unlock the iPhone, then reconnect."
         case 0x1A98:

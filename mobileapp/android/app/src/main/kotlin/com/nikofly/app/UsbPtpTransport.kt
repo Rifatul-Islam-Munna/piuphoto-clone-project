@@ -17,10 +17,12 @@ import java.util.concurrent.locks.ReentrantLock
 /** Do not claim ambiguous vendor interfaces alongside MSC for these adapters. */
 internal object StrictCameraPtpInterfaces {
     fun applies(vendorId: Int): Boolean =
-        vendorId == 0x04da || vendorId == 0x07b4 || vendorId == 0x33a2 ||
+        vendorId == 0x04a9 || vendorId == 0x04b0 ||
+            vendorId == 0x04da || vendorId == 0x07b4 || vendorId == 0x33a2 ||
             vendorId == 0x1a98 || vendorId == 0x1003 ||
             vendorId == 0x0a17 || vendorId == 0x25fb || vendorId == 0x05ca ||
-            vendorId == 0x2756 || vendorId == 0x22db
+            vendorId == 0x2756 || vendorId == 0x22db ||
+            vendorId == 0x054c || vendorId == 0x04cb
 
     // Only standard still-image endpoints are documented for the new
     // families. In particular, Phase One vendor interfaces speak IQP.
@@ -39,8 +41,11 @@ internal object StrictCameraPtpInterfaces {
         else -> null
     }
 
+    // Mass Storage is never a PTP command interface. Canon/Nikon retain
+    // their audited vendor-specific PTP interface on composite devices;
+    // other brands must expose a Still Image interface when MSC is present.
     fun storageOnly(vendorId: Int, deviceClass: Int, interfaceClasses: List<Int>): Boolean =
-        applies(vendorId) &&
+        vendorId != 0x04a9 && vendorId != 0x04b0 &&
             (deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
                 UsbConstants.USB_CLASS_MASS_STORAGE in interfaceClasses) &&
             UsbConstants.USB_CLASS_STILL_IMAGE !in interfaceClasses
@@ -49,10 +54,15 @@ internal object StrictCameraPtpInterfaces {
         candidateClass: Int): Boolean {
         if (candidateClass == UsbConstants.USB_CLASS_STILL_IMAGE) return true
         if (candidateClass != UsbConstants.USB_CLASS_VENDOR_SPEC) return false
-        if (!applies(vendorId)) return true
+        // Unknown vendors may use standard Still Image/PTP (class 6), but a
+        // vendor-specific bulk interface is not proof of PTP. Require an
+        // explicitly audited vendor adapter before claiming class 255.
+        if (!applies(vendorId)) return false
         if (standardInterfaceOnly(vendorId)) return false
-        // A vendor bulk endpoint on an MSC composite device is not evidence
-        // of PTP. A real still-image interface can still be used independently.
+        // Canon/Nikon's vendor-specific PTP endpoints are already audited and
+        // remain usable on their composite devices. Other adapters cannot use
+        // a vendor bulk endpoint as a fallback beside Mass Storage.
+        if (vendorId == 0x04a9 || vendorId == 0x04b0) return true
         return deviceClass != UsbConstants.USB_CLASS_MASS_STORAGE &&
             UsbConstants.USB_CLASS_MASS_STORAGE !in interfaceClasses
     }
@@ -108,12 +118,16 @@ internal class UsbPtpTransport private constructor(
                 }
             }
             val protocol = StrictCameraPtpInterfaces.vendorProtocol(device.vendorId, device.productId)
-            val message = when (protocol) {
-                "hasselblad-x1d-phocus", "hasselblad-phocus" ->
+            val message = when {
+                device.vendorId == 0x054c ->
+                    "Sony has no usable USB PTP interface. Select PC Remote / Remote Shooting over USB, not MTP, MSC or USB Streaming."
+                device.vendorId == 0x04cb ->
+                    "Fujifilm has no usable USB PTP interface. Select USB TETHER SHOOTING AUTO/FIXED, not USB CARD READER, WEBCAM or RAW conversion."
+                protocol == "hasselblad-x1d-phocus" || protocol == "hasselblad-phocus" ->
                     "Hasselblad has no available PTP interface. Use Phocus automatic export with the optional AirPix medium-format relay."
-                "phase-one-iqp" ->
+                protocol == "phase-one-iqp" ->
                     "Phase One has no available PTP interface. Use Capture One with the optional AirPix medium-format relay for IQP tethering."
-                "sigma-camera-control" ->
+                protocol == "sigma-camera-control" ->
                     "Sigma has no available PTP interface. Select Camera Control USB mode; AirPix does not initialize the body-locking SDK."
                 else -> "The camera has no available PTP command interface in this USB mode. Close other camera apps and select the camera's shooting-capable USB mode."
             }

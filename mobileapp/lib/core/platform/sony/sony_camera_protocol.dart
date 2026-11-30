@@ -1,7 +1,8 @@
 import 'package:mobileapp/core/platform/ptp_tether_codec.dart';
 
-/// The passive Sony SDIO/PTP subset. No capture, delete or host-priority
-/// commands are defined here; the native/Dart safety allowlists still apply.
+/// Sony Alpha SDIO and Sony QX PTP protocol identifiers.
+/// The QX adapter only negotiates its connection and reads card/property data;
+/// capture, delete and camera-control writes remain blocked by both allowlists.
 abstract final class SonyCameraProtocol {
   static const queueProperty = 0xd215;
   static const destinationProperty = 0xd222;
@@ -14,6 +15,14 @@ abstract final class SonyCameraProtocol {
   static const extensionInfo = 0x9202;
   static const readProperties = 0x9209;
   static const writeProperty = 0x9205;
+
+  // Sony QX (lens-style QX10/QX100) uses a separate protocol from Alpha SDIO.
+  // The connect phases are required for its standard PTP card interface.
+  static const qxConnect = 0x96fe;
+  static const qxGetVendorCodes = 0x96fd;
+  static const qxGetAllDeviceProperties = 0x96f6;
+  static const qxProtocolVersion = 0xc8;
+  static const qxDeviceId = 0xda01;
 
   static const capabilityQueries = <List<int>>[
     [0x12c, 1],

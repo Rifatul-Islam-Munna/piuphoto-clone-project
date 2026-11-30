@@ -221,11 +221,18 @@ class PtpShootingSafety {
       case 0x04b0: // Nikon: body priority only, never host control.
         return (opcode == 0x90c2 && exact([0])) ||
             (const {0x90c7, 0x941c}.contains(opcode) && params.isEmpty);
-      case 0x054c: // Sony: connect handshake and read-only queue inspection.
+      case 0x054c: // Sony Alpha SDIO and the separate passive QX handshake.
         return (opcode == 0x9201 &&
                 (exact([1, 0, 0]) || exact([2, 0, 0]) || exact([3, 0, 0]))) ||
             (opcode == 0x9202 && (exact([0x12c, 1]) || exact([0xc8]))) ||
-            (opcode == 0x9209 && (params.isEmpty || exact([0]) || exact([1])));
+            (opcode == 0x9209 &&
+                (params.isEmpty || exact([0]) || exact([1]))) ||
+            (opcode == 0x96fe &&
+                (exact([1, 0xda01, 0xda01]) ||
+                    exact([2, 0xda01, 0xda01]) ||
+                    exact([3, 0xda01, 0xda01]))) ||
+            (opcode == 0x96fd && exact([0xc8])) ||
+            (opcode == 0x96f6 && params.isEmpty);
       case 0x04da:
         return opcode == 0x940a && exact([0x08000090]);
       case 0x1a98:

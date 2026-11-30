@@ -68,14 +68,16 @@ void main() {
       final link = _CameraLink(_Brand.unknown)
         ..vendorIdOverride = entry.$1
         ..productId = entry.$2;
-      final camera = _transport(link);
+      final camera = _transport(link, delay: (_) async {});
       addTearDown(link.dispose);
       await expectLater(
         camera.start('import-only'),
-        _error('TETHER_CAMERA_UNSUPPORTED'),
+        _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
       );
-      expect(link.calls.map((c) => c.opcode), [0x1001]);
+      expect(link.calls.any((call) => call.opcode == 0x1007), isTrue);
+      expect(link.calls.any((call) => call.opcode == 0x100e), isFalse);
       expect(link.closed, ['import-only']);
+      _expectNoCaptureOrLock(link);
     });
   }
 
@@ -342,19 +344,24 @@ void main() {
     },
   );
 
-  test('Leica incomplete vendor handshake fails before any write', () async {
-    final link = _CameraLink(_Brand.unknown)
-      ..vendorIdOverride = 0x1a98
-      ..additionalOperations.add(0x9005);
-    final camera = _transport(link);
-    addTearDown(link.dispose);
-    await expectLater(
-      camera.start('leica-half'),
-      _error('TETHER_MODE_UNSUPPORTED'),
-    );
-    expect(link.calls.map((c) => c.opcode), [0x1001]);
-    expect(link.closed, ['leica-half']);
-  });
+  test(
+    'Leica incomplete vendor handshake falls back to passive standard PTP',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1a98
+        ..additionalOperations.add(0x9005);
+      final camera = _transport(link, delay: (_) async {});
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('leica-half'),
+        _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
+      );
+      expect(link.calls.any((call) => call.opcode == 0x9005), isFalse);
+      expect(link.calls.any((call) => call.opcode == 0x9006), isFalse);
+      expect(link.calls.any((call) => call.opcode == 0x1007), isTrue);
+      expect(link.closed, ['leica-half']);
+    },
+  );
 
   test(
     'Leica missing post-open card storage still releases vendor session',
@@ -397,14 +404,16 @@ void main() {
         ..vendorIdOverride = 0x1003
         ..model = 'SIGMA fp L'
         ..additionalOperations.addAll([0x9035, 0x901b, 0x901c, 0x100e]);
-      final camera = _transport(link);
+      final camera = _transport(link, delay: (_) async {});
       addTearDown(link.dispose);
       await expectLater(
         camera.start('sigma-locked'),
-        _error('TETHER_CAMERA_UNSUPPORTED'),
+        _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
       );
-      expect(link.calls.map((c) => c.opcode), [0x1001]);
+      expect(link.calls.any((call) => call.opcode == 0x9035), isFalse);
+      expect(link.calls.any((call) => call.opcode == 0x1007), isTrue);
       expect(link.closed, ['sigma-locked']);
+      _expectNoCaptureOrLock(link);
     },
   );
 
@@ -1014,6 +1023,41 @@ void main() {
     );
 
     test(
+      'Nikon 1/older bodies without ChangeCameraMode use passive standard PTP',
+      () async {
+        final link = _CameraLink(_Brand.nikon)
+          ..model = 'Nikon V1'
+          ..unavailableOperations.add(0x90c2);
+        link.addCard(1, const _Photo('BEFORE.JPG', 8));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, const _Photo('AFTER.JPG', 12));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('nikon-v1-passive');
+          await link.dispose();
+        });
+        final session = await camera.start('nikon-v1-passive');
+        expect(session.baselineCount, 1);
+        expect(prompted, isTrue);
+        expect(
+          (await camera.pending('nikon-v1-passive')).single.name,
+          'AFTER.JPG',
+        );
+        expect(link.calls.any((call) => call.opcode == 0x90c2), isFalse);
+        expect(link.calls.any((call) => call.opcode == 0x90c7), isFalse);
+        expect(link.calls.any((call) => call.opcode == 0x941c), isFalse);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test(
       'Nikon vendor events produce new card shots without Canon completion commands',
       () async {
         final link = _CameraLink(_Brand.nikon);
@@ -1060,6 +1104,190 @@ void main() {
         expect(link.metadataHandles, isEmpty);
         expect(link.downloads, isEmpty);
         expect(link.calls.any((call) => call.opcode == 0x9117), isFalse);
+      },
+    );
+
+    test('Sony SDIO handshake works when 0x9201 is not advertised', () async {
+      final link = _CameraLink(_Brand.sony)..hiddenOperations.add(0x9201);
+      final camera = _transport(link);
+      addTearDown(() async {
+        await camera.stop('sony-hidden-connect');
+        await link.dispose();
+      });
+      await camera.start('sony-hidden-connect');
+      expect(
+        link.calls
+            .where((call) => call.opcode == 0x9201)
+            .map((call) => call.params),
+        [
+          [1, 0, 0],
+          [2, 0, 0],
+          [3, 0, 0],
+        ],
+      );
+      expect(link.sonyPriority, 0);
+      _expectNoCaptureOrLock(link);
+    });
+
+    for (final mtpExtension in [6, 0xffffffff]) {
+      test(
+        'Sony MTP extension 0x${mtpExtension.toRadixString(16)} falls back to passive standard PTP',
+        () async {
+          final link = _CameraLink(_Brand.sony)
+            ..vendorExtensionOverride = mtpExtension
+            ..hiddenOperations.add(0x9202);
+          link.addCard(1, const _Photo('BEFORE.JPG', 8));
+          var prompted = false;
+          final camera = _transport(
+            link,
+            delay: (duration) async {
+              if (duration == const Duration(milliseconds: 750) && !prompted) {
+                prompted = true;
+                link.addCard(2, const _Photo('AFTER.JPG', 12));
+              }
+            },
+          );
+          addTearDown(() async {
+            await camera.stop('sony-mtp-only');
+            await link.dispose();
+          });
+          final session = await camera.start('sony-mtp-only');
+          expect(session.baselineCount, 1);
+          expect(prompted, isTrue);
+          final pending = await camera.pending('sony-mtp-only');
+          expect(pending.single.name, 'AFTER.JPG');
+          expect(link.calls.any((call) => call.opcode == 0x9201), isFalse);
+          expect(link.calls.any((call) => call.opcode == 0x9205), isFalse);
+          await camera.download('sony-mtp-only', pending.single.id);
+          expect(link.downloads.single.handle, 2);
+          _expectNoCaptureOrLock(link);
+        },
+      );
+    }
+
+    test(
+      'Sony QX uses its dedicated handshake and standard card import on USB',
+      () async {
+        final link = _CameraLink(_Brand.sony)
+          ..model = 'DSC-QX100'
+          ..physicalShutter = 'supported'
+          ..additionalOperations.addAll([0x96fe, 0x96fd]);
+        link.addCard(1, const _Photo('OLD.JPG', 8));
+        final camera = _transport(
+          link,
+          uploadMode: LiveCameraUploadMode.existingAndNew,
+        );
+        addTearDown(() async {
+          await camera.stop('sony-qx');
+          await link.dispose();
+        });
+
+        final session = await camera.start('sony-qx');
+        expect(session.name, 'DSC-QX100');
+        expect(session.baselineCount, 1);
+        expect(link.sonyQxPhases, [1, 2, 3]);
+        final qxCalls = link.calls
+            .where(
+              (call) => const {0x96fe, 0x96fd, 0x96f6}.contains(call.opcode),
+            )
+            .toList();
+        expect(qxCalls.map((call) => call.opcode), [
+          0x96fe,
+          0x96fe,
+          0x96fd,
+          0x96fe,
+          0x96f6,
+        ]);
+        expect(
+          qxCalls
+              .where((call) => call.opcode == 0x96fe)
+              .map((call) => call.params),
+          [
+            [1, 0xda01, 0xda01],
+            [2, 0xda01, 0xda01],
+            [3, 0xda01, 0xda01],
+          ],
+        );
+        expect(qxCalls[2].params, [0xc8]);
+        expect(qxCalls.last.params, isEmpty);
+        expect(
+          link.calls.any(
+            (call) => const {0x9201, 0x9202, 0x9209}.contains(call.opcode),
+          ),
+          isFalse,
+        );
+
+        link.addCard(2, const _Photo('NEW.JPG', 12));
+        // Fresh shutter photos take priority; the existing-card backlog is
+        // delivered immediately after the live shot is durably acknowledged.
+        final liveShots = await camera.pending('sony-qx');
+        expect(liveShots.map((shot) => shot.name), ['NEW.JPG']);
+        await camera.download('sony-qx', liveShots.single.id);
+        await camera.acknowledge('sony-qx', [liveShots.single.id]);
+        final existingShots = await camera.pending('sony-qx');
+        expect(existingShots.map((shot) => shot.name), ['OLD.JPG']);
+        await camera.download('sony-qx', existingShots.single.id);
+        await camera.acknowledge('sony-qx', [existingShots.single.id]);
+        expect(link.downloads.map((download) => download.handle), [2, 1]);
+        expect(link.calls.any((call) => call.opcode == 0x96f2), isFalse);
+        expect(link.calls.any((call) => call.opcode == 0x96f5), isFalse);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test(
+      'Sony QX requires a new physical-shutter card object when USB cannot attest to it',
+      () async {
+        final link = _CameraLink(_Brand.sony)
+          ..model = 'DSC-QX10'
+          ..additionalOperations.addAll([0x96fe, 0x96fd]);
+        link.addCard(1, const _Photo('BEFORE.JPG', 8));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, const _Photo('PHYSICAL.JPG', 12));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('sony-qx-passive');
+          await link.dispose();
+        });
+        final session = await camera.start('sony-qx-passive');
+        expect(prompted, isTrue);
+        expect(session.message, contains('physical-shutter test photo'));
+        final shots = await camera.pending('sony-qx-passive');
+        expect(shots.map((shot) => shot.name), ['PHYSICAL.JPG']);
+        await camera.download('sony-qx-passive', shots.single.id);
+        expect(link.downloads.single.handle, 2);
+        expect(link.sonyQxPhases, [1, 2, 3]);
+        expect(link.calls.any((call) => call.opcode == 0x100e), isFalse);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test(
+      'Sony QX malformed vendor-code data aborts before final connect phase',
+      () async {
+        final link = _CameraLink(_Brand.sony)
+          ..model = 'DSC-QX100'
+          ..physicalShutter = 'supported'
+          ..additionalOperations.addAll([0x96fe, 0x96fd])
+          ..sonyQxVendorCodesReply = Uint8List.fromList([0xc8, 0]);
+        final camera = _transport(link);
+        addTearDown(link.dispose);
+        await expectLater(
+          camera.start('sony-qx-malformed'),
+          throwsFormatException,
+        );
+        expect(link.sonyQxPhases, [1, 2]);
+        expect(link.calls.any((call) => call.opcode == 0x96f6), isFalse);
+        expect(link.downloads, isEmpty);
+        expect(link.closed, ['sony-qx-malformed']);
+        _expectNoCaptureOrLock(link);
       },
     );
 
@@ -2002,53 +2230,93 @@ void main() {
     );
 
     test(
-      'unknown cameras and unsupported EOS M never receive guessed mode commands',
+      'unknown cameras without standard PTP stay unsupported; EOS M uses passive PTP',
       () async {
-        for (final link in [
-          _CameraLink(_Brand.unknown),
-          _CameraLink(_Brand.canon)..model = 'Canon EOS M50',
-        ]) {
-          final camera = _transport(link);
-          await expectLater(
-            camera.start('unsupported'),
-            _error('TETHER_CAMERA_UNSUPPORTED'),
-          );
-          expect(link.calls.map((call) => call.opcode).toSet(), {0x1001});
-          expect(link.closed, contains('unsupported'));
+        final unknown = _CameraLink(_Brand.unknown)
+          ..unavailableOperations.addAll([0x1004, 0x1007, 0x1008, 0x1009]);
+        final unknownCamera = _transport(unknown);
+        addTearDown(unknown.dispose);
+        await expectLater(
+          unknownCamera.start('unsupported-unknown'),
+          _error('TETHER_CAMERA_UNSUPPORTED'),
+        );
+        expect(unknown.calls.map((call) => call.opcode).toSet(), {0x1001});
+
+        final link = _CameraLink(_Brand.canon)..model = 'Canon EOS M50';
+        link.addCard(1, const _Photo('BEFORE.JPG', 8));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, const _Photo('AFTER.JPG', 12));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('eos-m-passive');
           await link.dispose();
-        }
+        });
+        await camera.start('eos-m-passive');
+        expect(prompted, isTrue);
+        expect(
+          (await camera.pending('eos-m-passive')).single.name,
+          'AFTER.JPG',
+        );
+        expect(link.calls.any((call) => call.opcode == 0x9114), isFalse);
+        expect(link.calls.any((call) => call.opcode == 0x9115), isFalse);
+        _expectNoCaptureOrLock(link);
       },
     );
 
     test(
-      'a camera brand cannot authorize an unadvertised vendor mode command',
+      'Canon without its EOS remote commands falls back to a physical PTP test',
       () async {
         final link = _CameraLink(_Brand.canon)
           ..unavailableOperations.add(0x9114);
-        final camera = _transport(link);
-        addTearDown(link.dispose);
-        await expectLater(
-          camera.start('missing-operation'),
-          _error('TETHER_MODE_UNSUPPORTED'),
+        link.addCard(1, const _Photo('BEFORE.JPG', 8));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, const _Photo('AFTER.JPG', 12));
+            }
+          },
         );
-        expect(link.calls.map((call) => call.opcode).toSet(), {0x1001});
-        expect(link.downloads, isEmpty);
+        addTearDown(() async {
+          await camera.stop('canon-standard');
+          await link.dispose();
+        });
+        await camera.start('canon-standard');
+        expect(prompted, isTrue);
+        expect(
+          (await camera.pending('canon-standard')).single.name,
+          'AFTER.JPG',
+        );
+        expect(link.calls.any((call) => call.opcode == 0x9114), isFalse);
+        expect(link.calls.any((call) => call.opcode == 0x9115), isFalse);
+        _expectNoCaptureOrLock(link);
       },
     );
 
     for (final vendor in [0x04da, 0x33a2, 0x07b4]) {
       test(
-        'brand $vendor without tether capabilities is refused before writes',
+        'brand $vendor without its vendor adapter must prove standard PTP physically',
         () async {
           final link = _CameraLink(_Brand.unknown)..vendorIdOverride = vendor;
-          final camera = _transport(link);
+          final camera = _transport(link, delay: (_) async {});
           addTearDown(link.dispose);
           await expectLater(
             camera.start('unsupported'),
-            _error('TETHER_MODE_UNSUPPORTED'),
+            _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
           );
-          expect(link.calls.map((call) => call.opcode), [0x1001]);
+          expect(link.calls.any((call) => call.opcode == 0x1007), isTrue);
+          expect(link.calls.any((call) => call.opcode == 0x100e), isFalse);
           expect(link.closed, ['unsupported']);
+          _expectNoCaptureOrLock(link);
         },
       );
     }
@@ -2210,13 +2478,13 @@ void main() {
             ..unavailableOperations.add(0x9404)
             ..panasonicTarget = 1,
         ]) {
-          final camera = _transport(link);
+          final camera = _transport(link, delay: (_) async {});
           await expectLater(
             camera.start('lumix-reject'),
             _error(
               link.productId == 0x2382
                   ? 'TETHER_CAMERA_SETTING_REQUIRED'
-                  : 'TETHER_MODE_UNSUPPORTED',
+                  : 'TETHER_PHYSICAL_SHUTTER_UNVERIFIED',
             ),
           );
           expect(
@@ -2255,11 +2523,11 @@ void main() {
       final link = _CameraLink(_Brand.panasonic)
         ..hiddenOperations.add(0x940a)
         ..panasonicTargetRejection = 0x2005;
-      final camera = _transport(link);
+      final camera = _transport(link, delay: (_) async {});
       addTearDown(link.dispose);
       await expectLater(
         camera.start('no-lumix-target'),
-        _error('TETHER_MODE_UNSUPPORTED'),
+        _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
       );
       expect(link.closed, ['no-lumix-target']);
       expect(
@@ -2488,10 +2756,10 @@ void main() {
             ..olympusAdvertiseProperties = false
             ..olympusMissingDescriptor = true,
         ]) {
-          final camera = _transport(link);
+          final camera = _transport(link, delay: (_) async {});
           await expectLater(
             camera.start('unsafe'),
-            _error('TETHER_MODE_UNSUPPORTED'),
+            _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
           );
           expect(link.calls.where((c) => c.opcode == 0x1016), isEmpty);
           await link.dispose();
@@ -2553,17 +2821,19 @@ void main() {
     );
 
     test(
-      'Pentax refuses unverified PTP without enabling Mass Storage',
+      'Pentax file-only PTP fails unless a physical-shutter card photo appears',
       () async {
         final link = _CameraLink(_Brand.pentax);
-        final camera = _transport(link);
+        final camera = _transport(link, delay: (_) async {});
         addTearDown(link.dispose);
         await expectLater(
           camera.start('pentax'),
-          _error('TETHER_CAMERA_UNSUPPORTED'),
+          _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
         );
-        expect(link.calls.map((c) => c.opcode), [0x1001]);
+        expect(link.calls.any((call) => call.opcode == 0x1007), isTrue);
+        expect(link.calls.any((call) => call.opcode == 0x100e), isFalse);
         expect(link.closed, ['pentax']);
+        _expectNoCaptureOrLock(link);
       },
     );
 
@@ -2585,6 +2855,78 @@ void main() {
           ),
           isTrue,
         );
+      },
+    );
+
+    for (final cameraProfile in [
+      ('Samsung NX1', 26),
+      ('Parrot camera', 27),
+      ('Kodak camera', 1),
+      ('Epson camera', 2),
+    ]) {
+      test(
+        '${cameraProfile.$1} standard PTP uses a physical-shutter proof without vendor commands',
+        () async {
+          final link = _CameraLink(_Brand.unknown)
+            ..model = cameraProfile.$1
+            ..vendorIdOverride = 0x1234
+            ..vendorExtensionOverride = cameraProfile.$2;
+          link.addCard(1, const _Photo('BEFORE.JPG', 8));
+          var prompted = false;
+          final camera = _transport(
+            link,
+            delay: (duration) async {
+              if (duration == const Duration(milliseconds: 750) && !prompted) {
+                prompted = true;
+                link.addCard(2, const _Photo('AFTER.JPG', 12));
+              }
+            },
+          );
+          addTearDown(() async {
+            await camera.stop('generic-ptp');
+            await link.dispose();
+          });
+          final session = await camera.start('generic-ptp');
+          expect(session.baselineCount, 1);
+          expect(prompted, isTrue);
+          final pending = await camera.pending('generic-ptp');
+          expect(pending.single.name, 'AFTER.JPG');
+          expect(link.calls.any((call) => call.opcode == 0x100e), isFalse);
+          expect(link.calls.any((call) => call.opcode >= 0x9000), isFalse);
+          await camera.download('generic-ptp', pending.single.id);
+          expect(link.downloads.single.handle, 2);
+          _expectNoCaptureOrLock(link);
+        },
+      );
+    }
+
+    test(
+      'Pentax file-only PTP is accepted only after a physical-shutter card photo',
+      () async {
+        final link = _CameraLink(_Brand.pentax)..model = 'PENTAX K-3 II';
+        link.addCard(1, const _Photo('BEFORE.JPG', 8));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, const _Photo('AFTER.JPG', 12));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('pentax-passive');
+          await link.dispose();
+        });
+        final session = await camera.start('pentax-passive');
+        expect(session.baselineCount, 1);
+        expect(prompted, isTrue);
+        final pending = await camera.pending('pentax-passive');
+        expect(pending.single.name, 'AFTER.JPG');
+        expect(link.calls.every((call) => call.opcode < 0x9000), isTrue);
+        await camera.download('pentax-passive', pending.single.id);
+        _expectNoCaptureOrLock(link);
       },
     );
 
@@ -2829,17 +3171,78 @@ void main() {
     );
 
     test(
-      'Fujifilm refuses non-tether USB mode without guessed writes',
+      'Fujifilm verifies libgphoto2 D38C PC Mode and never probes D16E',
       () async {
-        final link = _CameraLink(_Brand.fuji)..fujiUsbMode = 6;
+        final link = _CameraLink(_Brand.fuji);
+        final camera = _transport(link);
+        addTearDown(() async {
+          await camera.stop('fuji-pc-mode');
+          await link.dispose();
+        });
+        await camera.start('fuji-pc-mode');
+        expect(link.calls.where((call) => call.opcode == 0x1015).first.params, [
+          0xd38c,
+        ]);
+        expect(
+          link.calls
+              .where((call) => call.opcode == 0x1015)
+              .any((call) => call.params.contains(0xd16e)),
+          isFalse,
+        );
+        expect(link.calls.where((call) => call.opcode == 0x1016), isEmpty);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test(
+      'Fujifilm rejects non-PC mode without changing camera settings',
+      () async {
+        final link = _CameraLink(_Brand.fuji)..fujiPcMode = 2;
         final camera = _transport(link);
         addTearDown(link.dispose);
         await expectLater(
-          camera.start('fuji-raw'),
-          _error('TETHER_CAMERA_SETTING_REQUIRED'),
+          camera.start('fuji-not-pc-mode'),
+          _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
         );
-        expect(link.calls.map((call) => call.opcode), [0x1001, 0x1015]);
+        expect(link.calls.where((call) => call.opcode == 0x1016), isEmpty);
         expect(link.downloads, isEmpty);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test(
+      'Fujifilm uses a read-only physical-shot fallback when D38C is unavailable',
+      () async {
+        final link = _CameraLink(_Brand.fuji)..fujiPcMode = null;
+        link.addCard(7, const _Photo('BEFORE.JPG', 16));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(8, const _Photo('AFTER.JPG', 24));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('fuji-d38c-fallback');
+          await link.dispose();
+        });
+        final session = await camera.start('fuji-d38c-fallback');
+        expect(session.baselineCount, 1);
+        expect(prompted, isTrue);
+        final pending = await camera.pending('fuji-d38c-fallback');
+        expect(pending.single.name, 'AFTER.JPG');
+        expect(
+          link.calls.any(
+            (call) => call.opcode == 0x1015 && call.params.single == 0xd38c,
+          ),
+          isTrue,
+        );
+        expect(link.calls.where((call) => call.opcode == 0x1016), isEmpty);
+        await camera.download('fuji-d38c-fallback', pending.single.id);
+        expect(link.downloads.single.handle, 8);
         _expectNoCaptureOrLock(link);
       },
     );
@@ -3586,6 +3989,7 @@ class _CameraLink implements PtpTetherLink {
   bool leicaOpened = false;
   bool leicaStorageAfterOpen = false;
   final hiddenOperations = <int>{};
+  int? vendorExtensionOverride;
   final storages = <int, List<int>>{1: []};
   final objects = <int, _Photo>{};
   final canonObjectEvents = <Uint8List>[];
@@ -3593,6 +3997,9 @@ class _CameraLink implements PtpTetherLink {
   final sonyMemory = Queue<_Photo>();
   final sonyExtensionReplies = Queue<Uint8List>();
   final sonyPropertyReplies = Queue<Uint8List>();
+  final sonyQxPhases = <int>[];
+  Uint8List? sonyQxVendorCodesReply;
+  Uint8List? sonyQxPropertiesReply;
   int? sonyV3Rejection;
   int? sonyPropertyParameterRejection;
   int sonyStartupBusyReplies = 0;
@@ -3603,7 +4010,7 @@ class _CameraLink implements PtpTetherLink {
   bool sonyPriorityWritable = true;
   int sonyDestination = 17;
   int? sonyMemoryOverride;
-  int fujiUsbMode = 5;
+  int? fujiPcMode = 1;
   int? fujiPriority = 1;
   bool fujiAcceptPriorityRelease = true;
   final fujiStoreRejections = <int, int>{};
@@ -3817,6 +4224,44 @@ class _CameraLink implements PtpTetherLink {
         ];
         nikonEvents.clear();
         return _ok(data);
+      case 0x96fe:
+        expect(brand, _Brand.sony);
+        expect(params.length, 3);
+        expect(params.sublist(1), [0xda01, 0xda01]);
+        expect([1, 2, 3], contains(params.first));
+        sonyQxPhases.add(params.first);
+        return _ok();
+      case 0x96fd:
+        expect(brand, _Brand.sony);
+        expect(params, [0xc8]);
+        // Upstream QX capability discovery adds advertised vendor operations
+        // to DeviceInfo before requesting 0x96F6.
+        additionalOperations.add(0x96f6);
+        return _ok(
+          sonyQxVendorCodesReply ??
+              [
+                ..._u16(0xc8),
+                ..._array16([0x96f6, 0x1001, 0x4002, 0x5001]),
+                ..._array16([0x5002]),
+              ],
+        );
+      case 0x96f6:
+        expect(brand, _Brand.sony);
+        expect(params, isEmpty);
+        return _ok(
+          sonyQxPropertiesReply ??
+              [
+                ..._u32(1),
+                ..._u32(0),
+                ..._u16(0x5001),
+                ..._u16(4),
+                0,
+                2,
+                ..._u16(0),
+                ..._u16(0),
+                0,
+              ],
+        );
       case 0x9202:
         if (params.length == 2 && sonyV3Rejection != null) {
           return PtpTetherResponse(responseCode: sonyV3Rejection!);
@@ -3936,8 +4381,10 @@ class _CameraLink implements PtpTetherLink {
           if (priority == null) return PtpTetherResponse(responseCode: 0x200a);
           return _ok(_u16(priority));
         }
-        expect(params, [PtpTetherPropertyCode.fujiUsbMode]);
-        return _ok(_u16(fujiUsbMode));
+        expect(params, [PtpTetherPropertyCode.fujiPcMode]);
+        final mode = fujiPcMode;
+        if (mode == null) return PtpTetherResponse(responseCode: 0x200a);
+        return _ok(_u16(mode));
       case 0x9205:
         if (params.first == 0xd222) {
           final value = ByteData.sublistView(
@@ -3977,7 +4424,12 @@ class _CameraLink implements PtpTetherLink {
       _Download(sessionId, transferId, handle, expectedSize, partialOpcode),
     );
     timeline.add('download:$handle');
-    if (brand == _Brand.sony) {
+    final sonyStandardFallback =
+        brand == _Brand.sony &&
+        (vendorExtensionOverride == 6 ||
+            vendorExtensionOverride == 0xffffffff ||
+            additionalOperations.contains(0x96fe));
+    if (brand == _Brand.sony && !sonyStandardFallback) {
       expect(handle, 0xffffc001);
       expect(sonyMemoryOverride, isNull);
       expect(sonyMemory.first.name, name);
@@ -4003,16 +4455,19 @@ class _CameraLink implements PtpTetherLink {
 
   List<int> _deviceInfo() => [
     ..._u16(100),
-    ..._u32(switch (brand) {
-      _Brand.canon => 11,
-      _Brand.nikon => 10,
-      _Brand.sony => 17,
-      _Brand.fuji => 14,
-      _Brand.panasonic => 28,
-      _Brand.olympus => 0xfffd,
-      _Brand.pentax => 13,
-      _Brand.unknown => 0,
-    }),
+    ..._u32(
+      vendorExtensionOverride ??
+          (switch (brand) {
+            _Brand.canon => 11,
+            _Brand.nikon => 10,
+            _Brand.sony => 17,
+            _Brand.fuji => 14,
+            _Brand.panasonic => 28,
+            _Brand.olympus => 0xfffd,
+            _Brand.pentax => 13,
+            _Brand.unknown => 0,
+          }),
+    ),
     ..._u16(100),
     0,
     ..._u16(0),
@@ -4023,7 +4478,7 @@ class _CameraLink implements PtpTetherLink {
     ]),
     ..._array16([
       if (brand == _Brand.fuji && advertiseFujiMode)
-        PtpTetherPropertyCode.fujiUsbMode,
+        PtpTetherPropertyCode.fujiPcMode,
       if (brand == _Brand.olympus && olympusAdvertiseProperties) ...[
         0xd052,
         0xd0dc,

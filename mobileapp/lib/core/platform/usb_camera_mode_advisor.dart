@@ -213,12 +213,15 @@ enum _CameraBrand {
           'Use MTP/PTP if that is your model’s normal shooting-capable USB '
           'connection. Disconnect before changing settings; test the shutter.',
     sony =>
-      'Sony: select PC Remote / Remote Shooting, not Mass Storage '
-          'or MTP. On Alpha 7 IV, set Still Img. Save Dest. to '
-          'Dest.+Camera when supported.',
+      'Sony: select PC Remote / Remote Shooting and set PC Remote Function '
+          'to On, with PC Remote connection method USB. Do not select MTP, '
+          'Mass Storage or USB Streaming. On supported Alpha bodies, set '
+          'Still Img. Save Dest. to PC+Camera (Dest.+Camera) and keep Camera priority for '
+          'the physical shutter.',
     fuji =>
-      'Fujifilm: select USB TETHER SHOOTING AUTO/FIXED rather '
-          'than USB CARD READER or RAW conversion.',
+      'Fujifilm: set CONNECTION MODE to USB TETHER SHOOTING AUTO or FIXED. '
+          'Set USB POWER SUPPLY/COMM SETTING to AUTO or POWER SUPPLY OFF/COMM ON. '
+          'Do not select USB CARD READER, USB WEBCAM or USB RAW CONV./BACKUP RESTORE.',
     panasonic =>
       'Panasonic/LUMIX: select PC(Tether) and SD or SD + PC recording '
           'with a writable card inserted. PC(Storage) is for file import.',

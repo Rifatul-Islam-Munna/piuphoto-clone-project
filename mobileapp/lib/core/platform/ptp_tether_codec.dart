@@ -44,7 +44,8 @@ abstract final class PtpTetherOperation {
 
 abstract final class PtpTetherPropertyCode {
   static const canonCaptureDestination = 0xd11c;
-  static const fujiUsbMode = 0xd16e;
+  // libgphoto2/camlibs/ptp2/library.c identifies D38C as Fujifilm PC Mode.
+  static const fujiPcMode = 0xd38c;
   static const sonyObjectInMemory = 0xd215;
   static const sonyStillImageStoreDestination = 0xd222;
   static const sonyPriorityMode = 0xd25a;

@@ -131,10 +131,30 @@ class RunnerTests: XCTestCase {
           transport: transport, hasOpenSession: false, acceptsPTP: true))
       }
     }
-    for other in [0x04A9, 0x04B0, 0x054C, 0x04CB] {
+    for other in [0x04A9, 0x04B0] {
       XCTAssertNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: other))
       XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: other,
         transport: nil, hasOpenSession: false, acceptsPTP: false))
+    }
+  }
+
+  func testSonyAndFujifilmRequireImageCaptureCorePtpCapability() {
+    for vendor in [0x054C, 0x04CB] {
+      XCTAssertNotNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: vendor))
+      XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(
+        vendorID: vendor, transport: "USB", hasOpenSession: true, acceptsPTP: true))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(
+        vendorID: vendor, transport: "USB", hasOpenSession: true, acceptsPTP: false))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(
+        vendorID: vendor, transport: "USB", hasOpenSession: false, acceptsPTP: true))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(
+        vendorID: vendor, transport: "USB Mass Storage", hasOpenSession: true, acceptsPTP: true))
+      XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(
+        vendorID: vendor, transport: "USB Streaming", hasOpenSession: true, acceptsPTP: true))
+      // An MTP label alone is not proof of MSC; the Sony PTP DeviceInfo
+      // extension and SDIO operations are checked by the Dart protocol layer.
+      XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(
+        vendorID: vendor, transport: "USB / MTP", hasOpenSession: true, acceptsPTP: true))
     }
   }
 
@@ -338,6 +358,58 @@ class RunnerTests: XCTestCase {
       parameters: [0xD207], outgoing: Data([1, 0])))
     XCTAssertFalse(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04CB,
       parameters: [0xD208], outgoing: Data([1, 0])))
+  }
+
+  func testSonyQXAllowsOnlyExactConnectAndReadOnlyCapabilityCommands() {
+    for phase in UInt32(1)...UInt32(3) {
+      XCTAssertTrue(PtpShootingSafety.isAllowed(
+        0x96FE, vendorID: 0x054C,
+        parameters: [phase, 0xDA01, 0xDA01]
+      ))
+    }
+    XCTAssertTrue(PtpShootingSafety.isAllowed(
+      0x96FD, vendorID: 0x054C, parameters: [0xC8]
+    ))
+    XCTAssertTrue(PtpShootingSafety.isAllowed(
+      0x96F6, vendorID: 0x054C
+    ))
+
+    let invalidConnectParameters: [[UInt32]] = [
+      [0, 0xDA01, 0xDA01],
+      [4, 0xDA01, 0xDA01],
+      [1, 0, 0],
+      [1, 0xDA01],
+    ]
+    for parameters in invalidConnectParameters {
+      XCTAssertFalse(PtpShootingSafety.isAllowed(
+        0x96FE, vendorID: 0x054C, parameters: parameters
+      ))
+    }
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x96FD, vendorID: 0x054C))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(
+      0x96FD, vendorID: 0x054C, parameters: [0x12C]
+    ))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(
+      0x96F6, vendorID: 0x054C, parameters: [1]
+    ))
+    let blockedQXOpcodes: [UInt16] = [0x96F2, 0x96F5, 0x96F8, 0x96FA]
+    for opcode in blockedQXOpcodes {
+      XCTAssertTrue(PtpShootingSafety.isBlocked(opcode, vendorID: 0x054C))
+      XCTAssertFalse(PtpShootingSafety.isAllowed(opcode, vendorID: 0x054C))
+    }
+    for vendor in [0, 0x04A9, 0x04B0, 0x04CB, 0x04DA] {
+      XCTAssertFalse(PtpShootingSafety.isAllowed(
+        0x96FE, vendorID: vendor, parameters: [1, 0xDA01, 0xDA01]
+      ))
+      XCTAssertFalse(PtpShootingSafety.isAllowed(
+        0x96FD, vendorID: vendor, parameters: [0xC8]
+      ))
+      XCTAssertFalse(PtpShootingSafety.isAllowed(0x96F6, vendorID: vendor))
+    }
+    XCTAssertFalse(PtpShootingSafety.isAllowed(
+      0x96FE, vendorID: 0x054C,
+      parameters: [1, 0xDA01, 0xDA01], outgoing: Data([1])
+    ))
   }
 
   func testExistingCanonAndNikonTetherCommandsRemainApproved() {

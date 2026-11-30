@@ -468,6 +468,8 @@ enum WiredCameraLiveTransportPolicy {
   // A PTP-capable USB device may report "MTP"; that label alone is not MSC.
   static func strictPtpBrand(vendorID: Int) -> String? {
     switch vendorID {
+    case 0x054C: return "Sony"
+    case 0x04CB: return "Fujifilm"
     case 0x04DA: return "Panasonic / LUMIX"
     case 0x07B4, 0x33A2: return "Olympus / OM SYSTEM"
     case 0x1A98: return "Leica"
@@ -657,7 +659,13 @@ enum PtpShootingSafety {
         (parameters == [1, 0, 0] || parameters == [2, 0, 0] ||
          parameters == [3, 0, 0])) ||
         (opcode == 0x9202 && (parameters == [0x12C, 1] || parameters == [0xC8])) ||
-        (opcode == 0x9209 && (parameters.isEmpty || parameters == [0] || parameters == [1]))
+        (opcode == 0x9209 && (parameters.isEmpty || parameters == [0] || parameters == [1])) ||
+        (opcode == 0x96FE &&
+          (parameters == [1, 0xDA01, 0xDA01] ||
+           parameters == [2, 0xDA01, 0xDA01] ||
+           parameters == [3, 0xDA01, 0xDA01])) ||
+        (opcode == 0x96FD && parameters == [0xC8]) ||
+        (opcode == 0x96F6 && parameters.isEmpty)
     case 0x04DA:
       return opcode == 0x940A && parameters == [0x08000090]
     case 0x1A98:

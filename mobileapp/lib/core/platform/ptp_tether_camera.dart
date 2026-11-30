@@ -100,12 +100,25 @@ class _TetherRun {
   final Map<int, int> canonProperties = {};
   final Map<int, List<int>> canonChoices = {};
   Map<int, PtpProperty> sonyProperties = {};
-  int? fujiUsbMode;
+  // Sony QX capabilities are kept separate from the Alpha SDIO queue. QX
+  // photos arrive through ordinary card objects, never the consumptive RAM queue.
+  final Set<int> sonyQxOperations = {};
+  final Set<int> sonyQxEvents = {};
+  final Set<int> sonyQxPropertyCodes = {};
+  Map<int, PtpProperty> sonyQxProperties = {};
+  int? fujiPcMode;
+  bool fujiPassiveProbe = false;
   int? olympusOriginalControlMode;
   bool olympusRestoreRequired = false;
   bool leicaSession = false;
   // fp/fp L: do not claim a control session just to discover new files.
   bool sigmaPassiveProbe = false;
+  // Generic PTP brands have no safe vendor handshake; verify a real physical
+  // shot through read-only card polling before accepting the live session.
+  bool standardPassiveProbe = false;
+  // The camera retains its manufacturer identity, but card polling replaces
+  // the vendor event/queue protocol when a safe generic PTP fallback is used.
+  bool standardPtpFallback = false;
   // Only the two medium-format adapters use this test-shot negotiation.
   bool mediumFormatPassiveProbe = false;
   bool mediumFormatStorageChanged = false;
@@ -371,14 +384,18 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         _TetherFamily.phaseOne => 'Phase One',
         _TetherFamily.standard => 'USB camera',
       };
-      final monitoring = run.mediumFormatPassiveProbe
+      final monitoring = run.standardPassiveProbe
+          ? 'A physical-shutter test photo was confirmed through standard PTP. AirPix continues with read-only card polling.'
+          : run.standardPtpFallback
+          ? 'AirPix uses standard read-only PTP card polling for this camera.'
+          : run.mediumFormatPassiveProbe
           ? 'A fresh card photo was detected in the read-only PTP test. Verify its transfer before continuing to shoot.'
           : run.sigmaPassiveProbe
           ? 'A new card photo was detected during the passive test. Verify its transfer and the physical controls; no Sigma control session was opened.'
           : run.family == _TetherFamily.fuji && !run.fujiCardPolling
           ? 'This model requires a camera new-photo notification; its '
                 'card list is not exposed in tether mode.'
-          : run.family == _TetherFamily.sony
+          : run.family == _TetherFamily.sony && !run.standardPtpFallback
           ? 'AirPix checks the Sony shooting-mode queue every '
                 '${eventPollInterval.inMilliseconds / 1000} seconds without '
                 'requiring a shutter event.'
@@ -485,20 +502,6 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       await _prepareNikon(run);
     } else if (vendor == 0x054c || extension == 17 || name.contains('sony')) {
       run.family = _TetherFamily.sony;
-      if (uploadMode == LiveCameraUploadMode.existingAndNew) {
-        // This adapter exposes Sony's consumptive PC Remote RAM queue. Older
-        // card files require a separate, model-specific background-transfer
-        // protocol; standard listing opcodes alone do not prove support. Never
-        // switch into MTP or drain an old RAM entry to pretend this mode works.
-        throw PlatformException(
-          code: 'TETHER_EXISTING_PHOTOS_UNAVAILABLE',
-          message:
-              'This Sony PC Remote adapter receives new shots only. '
-              'Select New shots only to keep shooting and uploading. '
-              'Existing memory-card photos need a separate import; AirPix '
-              'will not switch the camera into file-transfer mode.',
-        );
-      }
       await _prepareSony(run);
     } else if (isFuji) {
       run.family = _TetherFamily.fuji;
@@ -539,9 +542,12 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         name.contains('ricoh')) {
       run.family = _TetherFamily.pentax;
       _preparePentax(run);
-    } else if (!run.fullObjectOnly &&
-        run.connection!.physicalShutter == 'supported') {
+    } else if (!run.fullObjectOnly && _hasStandardPhotoOperations(run)) {
       run.family = _TetherFamily.standard;
+      _prepareStandardPtpFallback(
+        run,
+        run.info!.manufacturer.isEmpty ? 'USB camera' : run.info!.manufacturer,
+      );
     } else {
       throw PlatformException(
         code: 'TETHER_CAMERA_UNSUPPORTED',
@@ -549,7 +555,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       );
     }
     _checkActive(run);
-    if (run.family != _TetherFamily.sony && run.family != _TetherFamily.fuji) {
+    if ((run.family != _TetherFamily.sony &&
+            run.family != _TetherFamily.fuji) ||
+        run.standardPtpFallback) {
       _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
       final handles = await _cardHandles(run);
       run.baselineHandles.addAll(handles);
@@ -563,25 +571,24 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       run.lastCardScan = _now();
       if (run.sigmaPassiveProbe) await _verifySigmaPassiveShot(run);
       if (run.mediumFormatPassiveProbe) await _verifyMediumFormatShot(run);
+      if (run.standardPassiveProbe) await _verifyStandardPassiveShot(run);
     }
   }
 
   // libgphoto2: open vendor session, then read refreshed DeviceInfo.
   Future<void> _prepareLeica(_TetherRun run) async {
     final connection = run.connection!;
+    // A Leica vendor extension without the matching USB VID is not permission
+    // to send Leica opcodes. Use standard PTP and prove the physical shutter.
     if (connection.vendorId != 0x1a98) {
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message: 'Leica requires a matching USB PTP identity.',
-      );
+      _prepareStandardPtpFallback(run, 'Leica');
+      return;
     }
     final canOpen = run.operations.contains(0x9005);
     final canClose = run.operations.contains(0x9006);
     if (canOpen != canClose) {
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message: 'Leica does not expose a reversible vendor session.',
-      );
+      _prepareStandardPtpFallback(run, 'Leica');
+      return;
     }
     if (canOpen) {
       run.leicaSession = true;
@@ -594,60 +601,28 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         ..addAll(run.info!.operations);
     }
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
-    if (connection.physicalShutter != 'supported' &&
-        !(run.operations.contains(0x100e) &&
-            run.info!.events.contains(0x4002))) {
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message: 'Select a shooting-capable Leica PTP mode, not Mass Storage.',
-      );
-    }
+    run.standardPassiveProbe = !_hasStandardShootingEvidence(run);
   }
 
   // Sigma ConfigApi resets settings and locks body controls on tested fp L.
   // Do not invoke ConfigApi, Snap, SetCamOpPermission or ClearImageDB.
   void _prepareSigma(_TetherRun run) {
     final connection = run.connection!;
-    final standardShooting =
-        run.operations.contains(0x100e) &&
-        run.info!.events.contains(0x4002) &&
-        !run.operations.contains(0x9035);
-    if (connection.vendorId != 0x1003 ||
+    if ((connection.vendorId != 0x1003 &&
+            run.info!.vendorExtensionId != 0xfffb) ||
         connection.physicalShutter == 'unsupported') {
       throw PlatformException(
         code: 'TETHER_CAMERA_UNSUPPORTED',
         message: 'Sigma does not expose a usable physical-shutter PTP session.',
       );
     }
-    if (connection.physicalShutter != 'supported' && !standardShooting) {
-      // Match the fp/fp L vendor dialect, not every Sigma USB device.
-      // libgphoto2 camera dumps advertise standard card reads alongside
-      // ConfigApi, CloseApplication, GetCamStatus2 and GetCaptureStatus.
-      // sigma-fp-bridge distinguishes plain non-API mode from body-locking
-      // API/GIMBAL sessions. This is evidence to attempt a read-only test,
-      // NOT proof of passive tether compatibility.
-      final model = run.info!.model.toLowerCase().replaceAll(
-        RegExp(r'[^a-z0-9]'),
-        '',
-      );
-      final knownFp = const {
-        'sigmafp',
-        'sigmafpl',
-        'fp',
-        'fpl',
-      }.contains(model);
-      if (!knownFp ||
-          !run.operations.containsAll([0x9035, 0x902f, 0x902c, 0x9015])) {
-        throw PlatformException(
-          code: 'TETHER_CAMERA_UNSUPPORTED',
-          message:
-              'Sigma physical-shutter PTP is not confirmed in this USB mode. '
-              'AirPix will not take over the shutter or switch to storage.',
-        );
-      }
-      run.sigmaPassiveProbe = true;
-    }
+    // Never invoke Sigma ConfigApi, Snap, SetCamOpPermission or ClearImageDB.
+    // Standard capture capability is evidence only when ConfigApi is absent;
+    // otherwise prove physical shooting through a new read-only card object.
+    final standardShooting =
+        _hasStandardShootingEvidence(run) && !run.operations.contains(0x9035);
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+    run.sigmaPassiveProbe = !standardShooting;
   }
 
   // No Sigma control opcodes are sent. Establish the baseline before asking
@@ -708,28 +683,101 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     );
   }
 
+  // Generic PTP compatibility path for manufacturers whose camera firmware
+  // exposes the standard card/object interface but no safe vendor handshake.
+  // A fresh physical-shutter photo, not InitiateCapture support, proves live use.
+  Future<void> _verifyStandardPassiveShot(_TetherRun run) async {
+    final stores = run.storageIds.toSet();
+    final clock = Stopwatch()..start();
+    final brand = run.info!.manufacturer.trim().isEmpty
+        ? (run.info!.model.isEmpty ? 'Camera' : run.info!.model)
+        : run.info!.manufacturer;
+    _emit(
+      run,
+      'status',
+      '$brand PTP compatibility test: take one new photo with the physical shutter. AirPix is waiting for a new card object and will not send a capture command.',
+    );
+    for (var attempt = 0; attempt < 20; attempt++) {
+      _checkActive(run);
+      if (clock.elapsed >= const Duration(seconds: 20)) break;
+      await _delay(const Duration(milliseconds: 750));
+      _checkActive(run);
+      Set<int> handles;
+      try {
+        handles = await _cardHandles(run);
+      } on PtpTetherCommandException catch (error) {
+        if (error.responseCode == 0x2019) continue;
+        rethrow;
+      }
+      if (stores.length != run.storageIds.length ||
+          !run.storageIds.containsAll(stores)) {
+        throw PlatformException(
+          code: 'CAMERA_STORAGE_CHANGED',
+          message: '$brand card changed during the physical-shutter test.',
+        );
+      }
+      for (final handle in handles.difference(run.baselineHandles)) {
+        _checkActive(run);
+        if (run.ignoredHandles.contains(handle)) continue;
+        try {
+          await _discoverCardPhoto(run, handle, requireListedStorage: true);
+        } on PtpTetherCommandException catch (error) {
+          if (!const {0x2009, 0x2019}.contains(error.responseCode)) rethrow;
+        } on PlatformException catch (error) {
+          if (error.code != 'CAMERA_FILE_NOT_READY' &&
+              error.code != 'TETHER_FILE_TOO_LARGE') {
+            rethrow;
+          }
+          if (error.code == 'TETHER_FILE_TOO_LARGE') {
+            run.ignoredHandles.add(handle);
+          }
+        }
+        if (run.pending.isNotEmpty) {
+          run.lastCardScan = _now();
+          _emit(
+            run,
+            'status',
+            '$brand physical-shutter photo detected. Continuing with standard read-only PTP.',
+          );
+          return;
+        }
+      }
+    }
+    throw PlatformException(
+      code: 'TETHER_PHYSICAL_SHUTTER_UNVERIFIED',
+      message:
+          '$brand did not create a new card photo during the read-only PTP test. '
+          'Select a shooting-capable PTP/Remote mode and make sure the camera '
+          'records to its card. AirPix did not trigger capture or change settings.',
+    );
+  }
+
   Future<void> _preparePanasonic(_TetherRun run) async {
-    // libgphoto2 fixup_cached_deviceinfo documents omitted vendor capture
-    // operations on Panasonic USB product 2382 (GH5/G9 family). Do not
-    // extend that workaround to Leica SL3 or other vendors with the same PID.
     final connection = run.connection!;
+    // Only the matching USB VID authorizes Panasonic vendor commands. A
+    // matching DeviceInfo extension with another VID uses generic read-only PTP.
+    if (connection.vendorId != 0x04da) {
+      _prepareStandardPtpFallback(run, 'Panasonic / LUMIX');
+      return;
+    }
+    // libgphoto2 documents omitted capture operations on Panasonic USB
+    // product 2382 (GH5/G9 family). Do not extend this to other vendors.
     final incompleteDeviceInfo =
-        connection.vendorId == 0x04da &&
-        connection.productId == 0x2382 &&
-        run.info!.vendorExtensionId == 28;
-    _requireOperations(run, [
-      if (!incompleteDeviceInfo) 0x9404,
-      // The capture-target read itself is proof of support. Known Panasonic
-      // tether firmware can omit vendor commands from GetDeviceInfo.
-      if (connection.vendorId != 0x04da) 0x940a,
-      0x1004,
-      0x1007,
-      0x1008,
-      0x1009,
-    ]);
-    // The read-only capture-target query must still succeed and prove SD
-    // recording. Never invoke the shutter or spoof an MTP initiator.
-    await _verifyPanasonicRecording(run);
+        connection.productId == 0x2382 && run.info!.vendorExtensionId == 28;
+    try {
+      _requireOperations(run, [
+        if (!incompleteDeviceInfo) 0x9404,
+        0x1004,
+        0x1007,
+        0x1008,
+        0x1009,
+      ]);
+      // Read the capture target; never set it or spoof an MTP initiator.
+      await _verifyPanasonicRecording(run);
+    } on PlatformException catch (error) {
+      if (error.code != 'TETHER_MODE_UNSUPPORTED') rethrow;
+      _prepareStandardPtpFallback(run, 'Panasonic / LUMIX');
+    }
   }
 
   Future<void> _verifyPanasonicRecording(_TetherRun run) async {
@@ -838,6 +886,10 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     // libgphoto2 documents heavy/light property polling and the OM-D
     // capture opcode. Use them only as dialect evidence, never as writes or
     // shutter commands. The raw descriptors are the authoritative proof.
+    if (!run.operations.contains(0x1014)) {
+      _prepareStandardPtpFallback(run, 'OM SYSTEM / Olympus');
+      return;
+    }
     _requireOperations(run, [0x1014, 0x1004, 0x1007, 0x1008, 0x1009]);
     final knownVendor = const {
       0x07b4,
@@ -850,12 +902,8 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
                 run.operations.contains(0x9481)));
     if (!dialect ||
         (!knownVendor && !run.info!.properties.containsAll([0xd052, 0xd0dc]))) {
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message:
-            'OM SYSTEM / Olympus must expose its OM-D PTP control '
-            'protocol. Select RAW/Control and reconnect.',
-      );
+      _prepareStandardPtpFallback(run, 'OM SYSTEM / Olympus');
+      return;
     }
     final PtpProperty control;
     final int original;
@@ -864,17 +912,21 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       original = await _olympusValue(run, 0xd052);
     } on PtpTetherCommandException catch (error) {
       if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message:
-            'OM camera does not expose the required PTP control descriptor.',
-      );
+      _prepareStandardPtpFallback(run, 'OM SYSTEM / Olympus');
+      return;
     }
     if (original != control.intValue || !const [1, 2].contains(original)) {
-      throw const FormatException('OM connection-mode readback disagrees');
+      _prepareStandardPtpFallback(run, 'OM SYSTEM / Olympus');
+      return;
     }
     // Keep originals on the card. Never write the capture target.
-    await _verifyOlympusRecording(run, verifyControl: false);
+    try {
+      await _verifyOlympusRecording(run, verifyControl: false);
+    } on PlatformException catch (error) {
+      if (error.code != 'TETHER_MODE_UNSUPPORTED') rethrow;
+      _prepareStandardPtpFallback(run, 'OM SYSTEM / Olympus');
+      return;
+    }
     // libgphoto2 primes the filesystem before entering PC mode, then
     // re-reads storage IDs because a pre-transition listing can contain only
     // a placeholder storage. Do not skip real transport/framing failures.
@@ -891,12 +943,8 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
           control.form != 2 ||
           !control.values.contains(1) ||
           !control.values.contains(2)) {
-        throw PlatformException(
-          code: 'TETHER_MODE_UNSUPPORTED',
-          message:
-              'OM SYSTEM / Olympus does not permit reversible PC-session '
-              'negotiation on this connection. Select RAW/Control.',
-        );
+        _prepareStandardPtpFallback(run, 'OM SYSTEM / Olympus');
+        return;
       }
       run.olympusOriginalControlMode = original;
       // Mark before sending: a lost response may still have applied the change.
@@ -952,41 +1000,42 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   // These camera families have no verified passive vendor PTP handshake.
   // Require actual standard PTP file operations AND shooting evidence.
   // GetObject/StorageIDs alone are not evidence of live shooting.
+  bool _hasStandardPhotoOperations(_TetherRun run) =>
+      run.operations.containsAll([0x1004, 0x1007, 0x1008, 0x1009]);
+
   bool _hasStandardShootingEvidence(_TetherRun run) =>
       run.connection!.physicalShutter == 'supported' ||
       (run.connection!.physicalShutter != 'unsupported' &&
           run.operations.contains(0x100e) &&
           run.info!.events.contains(0x4002));
 
-  void _preparePentax(_TetherRun run) {
-    // libgphoto2/camlibs/pentax and pkTriggerCord use USB SCSI. Their
-    // separate ptp2/cameras/pentax-k3-2.txt records file-only PTP.
-    // Do not reuse SCSI commands or assume these PIDs imply shooting.
-    if (!_hasStandardShootingEvidence(run)) {
-      throw PlatformException(
-        code: 'TETHER_CAMERA_UNSUPPORTED',
-        message:
-            'Pentax / Ricoh: this USB PTP mode does not demonstrate '
-            'live shooting. Select PTP in the camera USB menu, not MSC. '
-            'AirPix does not use the Pentax SCSI/Mass Storage driver.',
+  // Generic PTP is sufficient only when the camera exposes the complete
+  // read-only card/object path. If the native OS cannot attest to the physical
+  // shutter, verify a real new card object before accepting the session.
+  void _prepareStandardPtpFallback(_TetherRun run, String brand) {
+    _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+    run.standardPtpFallback = true;
+    run.standardPassiveProbe = run.connection!.physicalShutter != 'supported';
+    if (run.standardPassiveProbe) {
+      _emit(
+        run,
+        'status',
+        '$brand standard PTP check: take one photo with the camera shutter. AirPix will only read the card; it will not trigger capture or change camera settings.',
       );
     }
-    _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+  }
+
+  void _preparePentax(_TetherRun run) {
+    // Pentax/Ricoh USB SCSI is deliberately not implemented. Some bodies
+    // expose standard PTP file access only. Accept advertised shooting
+    // capability, otherwise require a fresh physical-shutter card object.
+    _prepareStandardPtpFallback(run, 'Pentax / Ricoh');
+    run.standardPassiveProbe = !_hasStandardShootingEvidence(run);
   }
 
   void _prepareHasselblad(_TetherRun run) {
-    // Phocus uses a separate vendor transport. A real PTP session can be
-    // checked read-only, but a name or a vendor bulk endpoint is not enough.
-    if (!_hasStandardShootingEvidence(run) &&
-        (run.connection!.vendorId != 0x2756 ||
-            run.connection!.physicalShutter == 'unsupported')) {
-      throw PlatformException(
-        code: 'TETHER_CAMERA_UNSUPPORTED',
-        message:
-            'Hasselblad has not exposed a usable shooting PTP session. '
-            'Use Phocus with automatic export and the AirPix medium-format relay.',
-      );
-    }
+    // Phocus remains the proprietary tether path. A standard PTP interface
+    // is accepted only after a fresh physical-shutter photo is observed.
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
     run.mediumFormatPassiveProbe = !_hasStandardShootingEvidence(run);
   }
@@ -1096,25 +1145,29 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       );
     }
     _requireOperations(run, [0x1015, 0x1008, 0x1009]);
-    // Fujifilm bodies can omit vendor properties from standard DeviceInfo.
-    // Probe the mode directly, but still require a verified tether-mode value.
-    // Never write a USB mode or fall back to mass storage.
-    final mode = await _command(
-      run,
-      PtpTetherOperation.getPropertyValue,
-      params: [PtpTetherPropertyCode.fujiUsbMode],
-    );
-    final value = PtpTetherCodec.decodeValue(4, mode.data);
-    if (value is! int || value != 5) {
-      throw PlatformException(
-        code: 'TETHER_CAMERA_SETTING_REQUIRED',
-        message:
-            'Set the Fujifilm camera USB mode to USB TETHER SHOOTING AUTO/FIXED '
-            'before starting AirPix. Card Reader, RAW conversion and Webcam '
-            'modes are not live-shooting modes.',
+    // libgphoto2/camlibs/ptp2/library.c explicitly identifies D38C as
+    // Fujifilm PC Mode. config.c documents value 1 as PC Mode. D16E is
+    // merely an unidentified property seen on some X-T3 bodies; it is not
+    // the PC-mode selector. Read only: never switch the camera's USB mode.
+    int? value;
+    try {
+      final mode = await _command(
+        run,
+        PtpTetherOperation.getPropertyValue,
+        params: [PtpTetherPropertyCode.fujiPcMode],
       );
+      final decoded = PtpTetherCodec.decodeValue(4, mode.data);
+      if (decoded is! int) {
+        throw const FormatException('Invalid Fujifilm PC Mode value.');
+      }
+      value = decoded;
+    } on PtpTetherCommandException catch (error) {
+      // Older bodies/firmware may not expose D38C. Do not guess a write:
+      // fall back to a physical-shutter test using the actual PTP card list.
+      if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
     }
-    run.fujiUsbMode = value;
+    run.fujiPcMode = value;
+    run.fujiPassiveProbe = value != 1;
     await _prepareFujiPriority(run);
     final events = run.info!.events;
     final hasPhotoEvents = events.contains(0xc004) || events.contains(0x4002);
@@ -1155,13 +1208,92 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             'USB TETHER SHOOTING mode; AirPix cannot safely monitor this mode.',
       );
     }
+    if (run.fujiPassiveProbe) {
+      if (!run.fujiCardPolling) {
+        throw PlatformException(
+          code: 'TETHER_MODE_NOT_CONFIRMED',
+          message:
+              'Fujifilm PC Mode could not be read and this camera does '
+              'not expose a safe card-list fallback. Select USB TETHER '
+              'SHOOTING AUTO/FIXED and reconnect.',
+        );
+      }
+      await _verifyFujiPassiveShot(run);
+    }
   }
 
-  // The upstream Fuji drivers use D207=1 for camera/body priority. Only
-  // restore it if the physical Fujifilm USB device reports PC priority;
-  // never take host priority or trigger a capture.
+  // D38C can be unavailable on older firmware. Prove the fallback path with
+  // a fresh physical-shutter photo before accepting the PTP tether session.
+  // Never write D38C, D208 or InitiateCapture.
+  Future<void> _verifyFujiPassiveShot(_TetherRun run) async {
+    final stores = run.storageIds.toSet();
+    _emit(
+      run,
+      'status',
+      'Fujifilm passive PTP test: take one new photo using the camera shutter. AirPix will not change USB mode or trigger capture.',
+    );
+    for (var attempt = 0; attempt < 20; attempt++) {
+      _checkActive(run);
+      await _delay(const Duration(milliseconds: 750));
+      _checkActive(run);
+      if (stores.length != run.storageIds.length ||
+          !run.storageIds.containsAll(stores)) {
+        throw PlatformException(
+          code: 'CAMERA_STORAGE_CHANGED',
+          message: 'Fujifilm storage changed during the physical-shutter test.',
+        );
+      }
+      try {
+        final handles = run.fujiCaptureStore != null
+            ? await _fujiStoreHandles(run, run.fujiCaptureStore!)
+            : await _cardHandles(run, requireStorage: false);
+        for (final handle in handles.difference(run.baselineHandles)) {
+          _checkActive(run);
+          if (run.ignoredHandles.contains(handle)) continue;
+          try {
+            await _discoverCardPhoto(run, handle);
+          } on PtpTetherCommandException catch (error) {
+            if (!const {0x2009, 0x2019}.contains(error.responseCode)) rethrow;
+          } on PlatformException catch (error) {
+            if (error.code != 'CAMERA_FILE_NOT_READY' &&
+                error.code != 'TETHER_FILE_TOO_LARGE') {
+              rethrow;
+            }
+            if (error.code == 'TETHER_FILE_TOO_LARGE') {
+              run.ignoredHandles.add(handle);
+            }
+          }
+          if (run.pending.isNotEmpty) {
+            run.lastCardScan = _now();
+            _emit(
+              run,
+              'status',
+              'Fujifilm physical-shutter test photo detected. Receiving through PTP.',
+            );
+            return;
+          }
+        }
+      } on PtpTetherCommandException catch (error) {
+        if (error.responseCode != 0x2019) rethrow;
+      }
+    }
+    throw PlatformException(
+      code: 'TETHER_PHYSICAL_SHUTTER_UNVERIFIED',
+      message:
+          'No new Fujifilm card photo appeared during the passive PTP '
+          'test. Select USB TETHER SHOOTING AUTO/FIXED and check USB '
+          'POWER SUPPLY/COMM SETTING. AirPix did not change camera settings.',
+    );
+  }
+
+  // libgphoto2 config.c documents D207=2 as USB/PC control. AirPix
+  // restores D207=1 (camera priority) only when the camera reports 2, so
+  // the photographer retains the physical shutter. Never set PC priority.
   Future<void> _prepareFujiPriority(_TetherRun run) async {
-    if (run.connection!.vendorId != 0x04cb) return;
+    if (run.connection!.vendorId != 0x04cb &&
+        run.info!.vendorExtensionId != 14) {
+      return;
+    }
     const property = 0xd207;
     Future<int?> readPriority() async {
       final response = await _command(run, 0x1015, params: [property]);
@@ -1248,18 +1380,17 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
 
   Future<void> _prepareCanon(_TetherRun run) async {
     final model = run.info!.model.toLowerCase();
-    // EOS M/PowerShot require different live-view and remote mode sequences.
-    // Do not send regular EOS mode values to those bodies by brand alone.
-    if (model.contains('powershot') ||
+    // EOS M/PowerShot use different remote-control sequences. Never send
+    // regular EOS mode commands to them; try standard read-only PTP instead.
+    final needsDifferentAdapter =
+        model.contains('powershot') ||
         (RegExp(r'eos\s+m').hasMatch(model) &&
-            !RegExp(r'm6\s*(mark\s*)?ii').hasMatch(model))) {
-      throw PlatformException(
-        code: 'TETHER_CAMERA_UNSUPPORTED',
-        message:
-            '${run.info!.model} needs a separate camera adapter. This build supports the regular EOS shooting protocol.',
-      );
+            !RegExp(r'm6\s*(mark\s*)?ii').hasMatch(model));
+    if (needsDifferentAdapter ||
+        !run.operations.containsAll([0x9114, 0x9115, 0x9116])) {
+      _prepareStandardPtpFallback(run, 'Canon');
+      return;
     }
-    _requireOperations(run, [0x9114, 0x9115, 0x9116]);
     // Mark before the request: cancellation can win after the camera accepted
     // it but before Dart receives its response, and cleanup is still required.
     _checkActive(run);
@@ -1299,25 +1430,146 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   }
 
   Future<void> _prepareNikon(_TetherRun run) async {
-    if (run.operations.contains(0x90c2)) {
-      // 0 returns control to the physical body. 1 would lock it into full PC
-      // control and is deliberately never used by this receiver.
-      run.nikonBodyMode = true;
-      await _command(run, 0x90c2, params: [0]);
-    } else if (run.connection!.physicalShutter != 'supported') {
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message:
-            'This Nikon USB connection does not expose the camera-control '
-            'release command. Select its supported shooting USB mode and reconnect.',
-      );
+    if (!run.operations.contains(0x90c2)) {
+      // libgphoto2 documents Nikon 1 and several older DSLR models that hide
+      // or lack ChangeCameraMode. Do not guess vendor commands; verify the
+      // physical shutter through the standard PTP card listing instead.
+      _prepareStandardPtpFallback(run, 'Nikon');
+      return;
     }
+    // 0 returns control to the physical body. 1 would lock it into full PC
+    // control and is deliberately never used by this receiver.
+    run.nikonBodyMode = true;
+    await _command(run, 0x90c2, params: [0]);
     // Discard old event notifications before the card baseline, without reading
     // or deleting any old images. They must not become new shots after arming.
     await _pollNikon(run);
   }
 
+  Future<void> _prepareSonyQx(_TetherRun run) async {
+    // Upstream libgphoto2 QX sequence: Connect(1), Connect(2), retrieve the
+    // QX vendor-code tables, Connect(3), then GetAllDevicePropData. This is
+    // distinct from Alpha's 0x9201/0x9202 SDIO protocol.
+    if (run.connection!.vendorId != 0x054c ||
+        !run.operations.contains(SonyCameraProtocol.qxConnect)) {
+      throw PlatformException(
+        code: 'TETHER_MODE_UNSUPPORTED',
+        message:
+            'Sony QX requires its matching USB identity and QX PTP protocol.',
+      );
+    }
+    for (final phase in [1, 2]) {
+      await _command(
+        run,
+        SonyCameraProtocol.qxConnect,
+        params: [
+          phase,
+          SonyCameraProtocol.qxDeviceId,
+          SonyCameraProtocol.qxDeviceId,
+        ],
+        busyRetries: 2,
+      );
+    }
+
+    // 0x96FD returns a version followed by two counted uint16 code lists.
+    // An empty reply is permitted by upstream firmware; malformed non-empty
+    // replies are not. QX vendor opcodes are recorded, never blindly invoked.
+    final vendorCodes = await _command(
+      run,
+      SonyCameraProtocol.qxGetVendorCodes,
+      params: [SonyCameraProtocol.qxProtocolVersion],
+      busyRetries: 2,
+    );
+    if (vendorCodes.data.isNotEmpty) {
+      final capabilities = PtpTetherCodec.decodeSonyExtensionInfo(
+        vendorCodes.data,
+      );
+      if (!SonyCameraProtocol.supportsVersion(capabilities.version)) {
+        throw PlatformException(
+          code: 'TETHER_MODE_UNSUPPORTED',
+          message:
+              'Unsupported Sony QX protocol version ${capabilities.version}.',
+        );
+      }
+      run.sonyProtocol = capabilities.version;
+      run.sonyQxOperations
+        ..clear()
+        ..addAll(capabilities.codes.where((code) => (code & 0x7000) == 0x1000));
+      run.sonyQxEvents
+        ..clear()
+        ..addAll(capabilities.codes.where((code) => (code & 0x7000) == 0x4000));
+      run.sonyQxPropertyCodes
+        ..clear()
+        ..addAll(capabilities.codes.where((code) => (code & 0x7000) == 0x5000));
+    }
+
+    await _command(
+      run,
+      SonyCameraProtocol.qxConnect,
+      params: [3, SonyCameraProtocol.qxDeviceId, SonyCameraProtocol.qxDeviceId],
+      busyRetries: 2,
+    );
+
+    // This is a read-only descriptor snapshot. It is optional only when the
+    // camera does not advertise 0x96F6; an advertised but malformed response
+    // fails closed. No QX property is ever written by the passive receiver.
+    if (run.operations.contains(SonyCameraProtocol.qxGetAllDeviceProperties) ||
+        run.sonyQxOperations.contains(
+          SonyCameraProtocol.qxGetAllDeviceProperties,
+        )) {
+      final response = await _command(
+        run,
+        SonyCameraProtocol.qxGetAllDeviceProperties,
+        busyRetries: 2,
+      );
+      if (response.data.length <= 8) {
+        throw const FormatException('Invalid Sony QX property dataset');
+      }
+      run.sonyQxProperties = PtpTetherCodec.decodeSonyProperties(
+        response.data,
+        protocolVersion: run.sonyProtocol == 0
+            ? SonyCameraProtocol.qxProtocolVersion
+            : run.sonyProtocol,
+      );
+    }
+
+    // QX uses the standard card/object path. This also enables the bounded
+    // manual-shutter proof when the native USB layer cannot attest to it.
+    _prepareStandardPtpFallback(run, 'Sony QX');
+  }
+
   Future<void> _prepareSony(_TetherRun run) async {
+    // QX has its own connect/capability exchange and must be selected before
+    // the Alpha SDIO extension test. It supports card import and existing shots.
+    if (run.operations.contains(SonyCameraProtocol.qxConnect)) {
+      await _prepareSonyQx(run);
+      return;
+    }
+    // Some Sony bodies expose standard PTP/MTP card access without the SDIO
+    // PC Remote extension. Use the passive standard adapter if available;
+    // it can read old/new card files without consuming Sony's RAM shot queue.
+    if (!run.operations.contains(SonyCameraProtocol.extensionInfo)) {
+      if (_hasStandardPhotoOperations(run)) {
+        _prepareStandardPtpFallback(run, 'Sony');
+        return;
+      }
+      throw PlatformException(
+        code: 'TETHER_MODE_UNSUPPORTED',
+        message:
+            'Sony exposes neither the PC Remote SDIO extension nor a standard '
+            'PTP card interface. Select PC Remote / Remote Shooting over USB.',
+      );
+    }
+    if (uploadMode == LiveCameraUploadMode.existingAndNew) {
+      // Sony PC Remote exposes a consumptive RAM queue, not the card backlog.
+      // The generic standard-PTP fallback above can handle existing + new.
+      throw PlatformException(
+        code: 'TETHER_EXISTING_PHOTOS_UNAVAILABLE',
+        message:
+            'Sony PC Remote receives new shots only. Select New shots only, '
+            'or reconnect in a standard PTP file-transfer mode for card import.',
+      );
+    }
     final profile = SonyCameraProfile.forModel(
       run.info!.model.isEmpty ? run.connection!.name : run.info!.model,
     );
@@ -1329,10 +1581,10 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     run.sonyDiagnostics = diagnostics;
     run.sonyRecovery = SonyErrorRecovery();
     diagnostics.stage = 'connect';
-    _requireOperations(run, [
-      SonyCameraProtocol.connect,
-      SonyCameraProtocol.extensionInfo,
-    ]);
+    // Upstream libgphoto2 gates this sequence on 0x9202, then sends
+    // 0x9201 phases 1/2/3. Some bodies omit the connect opcode from the
+    // advertised operation array even though the command itself works.
+    _requireOperations(run, [SonyCameraProtocol.extensionInfo]);
     await _command(
       run,
       SonyCameraProtocol.connect,
@@ -1885,7 +2137,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             }
             return;
           }
-          if (run.family != _TetherFamily.sony) _consumeEvent(run, packet);
+          if (run.family != _TetherFamily.sony || run.standardPtpFallback) {
+            _consumeEvent(run, packet);
+          }
         } on FormatException {
           // Notifications are hints; vendor polling and card reconciliation
           // remain authoritative and cannot mistake malformed bytes for a file.
@@ -1905,7 +2159,8 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       // ImageCaptureCore is an iOS-only backup signal. Raw/vendor PTP remains
       // authoritative; these hints only wake the same reconciliation logic.
       if (run.ready) {
-        if (type != 'catalogReady' && run.family != _TetherFamily.sony) {
+        if (type != 'catalogReady' &&
+            (run.family != _TetherFamily.sony || run.standardPtpFallback)) {
           final rawHandle = event['handle'];
           final handle = rawHandle is num ? rawHandle.toInt() : null;
           if (handle != null && handle > 0 && handle <= 0xffffffff) {
@@ -1949,6 +2204,7 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         : '$error';
     final sonyRecoveryRequired =
         run.family == _TetherFamily.sony &&
+        !run.standardPtpFallback &&
         code == SonyErrorRecovery.recoveryRequired;
     if (sonyRecoveryRequired ||
         error is FormatException ||
@@ -2047,41 +2303,44 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     final liveBefore = run.pending.values
         .where((photo) => !photo.existing)
         .length;
-    switch (run.family!) {
-      case _TetherFamily.canonEos:
-        await _pollCanon(run);
-        final destination = run.canonProperties[0xd11c];
-        if (destination != null && (destination == 0 || destination == 4)) {
-          throw PlatformException(
-            code: 'TETHER_MODE_CHANGED',
-            message:
-                'The Canon camera stopped recording to its card. Reconnect after restoring card recording.',
-          );
-        }
-      case _TetherFamily.nikon:
-        await _pollNikon(run);
-      case _TetherFamily.sony:
-        await _refreshSony(run);
-      case _TetherFamily.fuji:
-        break;
-      case _TetherFamily.panasonic:
-      case _TetherFamily.olympus:
-      case _TetherFamily.pentax:
-      case _TetherFamily.leica:
-      case _TetherFamily.sigma:
-      case _TetherFamily.hasselblad:
-      case _TetherFamily.phaseOne:
-      case _TetherFamily.standard:
-        break;
+    if (!run.standardPtpFallback) {
+      switch (run.family!) {
+        case _TetherFamily.canonEos:
+          await _pollCanon(run);
+          final destination = run.canonProperties[0xd11c];
+          if (destination != null && (destination == 0 || destination == 4)) {
+            throw PlatformException(
+              code: 'TETHER_MODE_CHANGED',
+              message:
+                  'The Canon camera stopped recording to its card. Reconnect after restoring card recording.',
+            );
+          }
+        case _TetherFamily.nikon:
+          await _pollNikon(run);
+        case _TetherFamily.sony:
+          await _refreshSony(run);
+        case _TetherFamily.fuji:
+          break;
+        case _TetherFamily.panasonic:
+        case _TetherFamily.olympus:
+        case _TetherFamily.pentax:
+        case _TetherFamily.leica:
+        case _TetherFamily.sigma:
+        case _TetherFamily.hasselblad:
+        case _TetherFamily.phaseOne:
+        case _TetherFamily.standard:
+          break;
+      }
     }
-    if (run.family != _TetherFamily.sony) {
+    if (run.family != _TetherFamily.sony || run.standardPtpFallback) {
       final lastScan = run.lastCardScan;
       if ((run.family != _TetherFamily.fuji || run.fujiCardPolling) &&
           (lastScan == null ||
               _now().difference(lastScan) >= _effectiveCardScanInterval(run))) {
-        if (run.family == _TetherFamily.panasonic) {
+        if (!run.standardPtpFallback && run.family == _TetherFamily.panasonic) {
           await _verifyPanasonicRecording(run);
-        } else if (run.family == _TetherFamily.olympus) {
+        } else if (!run.standardPtpFallback &&
+            run.family == _TetherFamily.olympus) {
           await _verifyOlympusRecording(run);
         }
         final handles = run.fujiCaptureStore != null
@@ -2118,9 +2377,10 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         // An event can arrive between full scans. Recheck the recording
         // target before acting on it; a host-only mode must not slip through
         // that interval. Keep the extra queries specific to these two brands.
-        if (run.family == _TetherFamily.panasonic) {
+        if (!run.standardPtpFallback && run.family == _TetherFamily.panasonic) {
           await _verifyPanasonicRecording(run);
-        } else if (run.family == _TetherFamily.olympus) {
+        } else if (!run.standardPtpFallback &&
+            run.family == _TetherFamily.olympus) {
           await _verifyOlympusRecording(run);
         }
       }
@@ -2783,9 +3043,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       }
       if (run.canonEvents) await bestEffort(0x9115, [0]);
       if (run.nikonBodyMode) await bestEffort(0x90c2, [0]);
-      // Sony Connect phase 3 is the final OPEN phase, not a disconnect command.
-      // Close the standard native session; do not change priority to Application
-      // or put recording back into a RAM-only destination during shutdown.
+      // Sony Alpha SDIO phase 3 and Sony QX phase 3 are final OPEN phases,
+      // not disconnect commands. Close the native PTP session; do not change
+      // priority to Application or put recording back into a RAM-only destination.
     }
     if (releaseFailure != null) {
       _emit(run, 'error', releaseFailure.message!, code: releaseFailure.code);

@@ -134,9 +134,24 @@ void main() {
         expect(advice.state, UsbShootingModeState.unverified);
         expect(advice.nextSteps, contains(camera.$4));
         expect(advice.nextSteps, contains('physical shutter'));
+        if (camera.$2 == 0x04cb) {
+          expect(advice.nextSteps, contains('USB POWER SUPPLY/COMM SETTING'));
+          expect(advice.nextSteps, contains('USB WEBCAM'));
+        }
       },
     );
   }
+
+  test('generic Sony PC Remote guidance excludes file-transfer modes', () {
+    final advice = advise(
+      name: 'Sony Alpha 7C II',
+      vendor: 0x054c,
+      transport: 'USB/PTP',
+    );
+    expect(advice.nextSteps, contains('PC Remote'));
+    expect(advice.nextSteps, contains('MTP'));
+    expect(advice.nextSteps, contains('USB Streaming'));
+  });
 
   test('generic file-transfer label is not proof of wrong USB mode', () {
     for (final transport in [
