@@ -399,7 +399,6 @@ void main() {
           0x9151,
           0x9201,
           0x9202,
-          0x9402,
         ],
         0x04b0: [
           0x9007,
@@ -536,6 +535,250 @@ void main() {
         ),
         isFalse,
       );
+    },
+  );
+
+  test(
+    'libgphoto2 audit closes remaining Canon, Olympus, Leica and Sigma gaps',
+    () {
+      const additions = <int, List<int>>{
+        0x04a9: [
+          0x9002,
+          0x9003,
+          0x9004,
+          0x9005,
+          0x9008,
+          0x9009,
+          0x900a,
+          0x900b,
+          0x900c,
+          0x900d,
+          0x9011,
+          0x9014,
+          0x9015,
+          0x9017,
+          0x9019,
+          0x901a,
+          0x901c,
+          0x901f,
+          0x9022,
+          0x9023,
+          0x9024,
+          0x9025,
+          0x9026,
+          0x9032,
+          0x9034,
+          0x9120,
+          0x912a,
+          0x912b,
+          0x9138,
+          0x9139,
+          0x913a,
+          0x913b,
+          0x913c,
+          0x913d,
+          0x913e,
+          0x9140,
+          0x9141,
+          0x9142,
+          0x9143,
+          0x9144,
+          0x9146,
+          0x9148,
+          0x914b,
+          0x914c,
+          0x914d,
+          0x9150,
+          0x9152,
+          0x9154,
+          0x9155,
+          0x9156,
+          0x9157,
+          0x9158,
+          0x9402,
+        ],
+        0x04cb: [0x9028, 0x90fe],
+        0x04da: [
+          0x9403,
+          0x9404,
+          0x9405,
+          0x9406,
+          0x940b,
+          0x940c,
+          0x940d,
+          0x9410,
+          0x9411,
+          0x9412,
+          0x9415,
+          0x9416,
+          0x9704,
+        ],
+        0x07b4: [
+          0x9101,
+          0x9103,
+          0x9106,
+          0x9107,
+          0x9108,
+          0x910b,
+          0x910c,
+          0x9481,
+          0x9483,
+          0x9487,
+          0x9488,
+          0x948c,
+          0x948d,
+          0x94a1,
+          0x94ba,
+          0x94bf,
+          0x94c1,
+          0x94c3,
+          0x9402,
+          0x9501,
+        ],
+        0x33a2: [
+          0x9101,
+          0x9103,
+          0x9106,
+          0x9107,
+          0x9108,
+          0x910b,
+          0x910c,
+          0x9481,
+          0x9483,
+          0x9487,
+          0x9488,
+          0x948c,
+          0x948d,
+          0x94a1,
+          0x94ba,
+          0x94bf,
+          0x94c1,
+          0x94c3,
+          0x9402,
+          0x9501,
+        ],
+        0x1a98: [
+          0x9001,
+          0x9004,
+          0x900a,
+          0x900b,
+          0x900d,
+          0x900f,
+          0x9016,
+          0x9019,
+          0x901a,
+          0x901b,
+          0x901c,
+          0x901d,
+          0x901e,
+          0x9021,
+          0x9022,
+          0x9024,
+          0x9030,
+          0x9031,
+          0x9036,
+          0x9100,
+          0x9101,
+          0x9102,
+          0x9103,
+          0x9104,
+          0x910a,
+          0x910b,
+          0x910c,
+          0x910d,
+          0x9110,
+          0x9112,
+          0x9113,
+          0x9114,
+          0x9115,
+        ],
+        0x1003: [
+          0x902f,
+          0x9035,
+          0x9038,
+          0x9401,
+          0x9402,
+          0x9404,
+          0x9411,
+          0x9412,
+          0x9413,
+          0x9414,
+          0x9421,
+          0x9422,
+          0x9423,
+          0x9424,
+          0x9431,
+          0x9433,
+        ],
+      };
+      for (final entry in additions.entries) {
+        for (final opcode in entry.value) {
+          expect(
+            PtpShootingSafety.isForbiddenForVendor(opcode, entry.key),
+            isTrue,
+            reason:
+                'VID 0x${entry.key.toRadixString(16)} opcode 0x${opcode.toRadixString(16)}',
+          );
+          expect(
+            PtpShootingSafety.isAllowed(opcode, vendorId: entry.key),
+            isFalse,
+          );
+        }
+      }
+
+      // The same numeric opcode has different meanings in different camlibs.
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9402, 0x04a9), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9402, 0x04b0), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9402, 0x07b4), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9402, 0x1003), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9402, 0x04da), isFalse);
+      expect(PtpShootingSafety.isAllowed(0x9402, vendorId: 0x04da), isFalse);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9005, 0x04a9), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9005, 0x1a98), isFalse);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9035, 0x1003), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9035, 0x04a9), isFalse);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9101, 0x07b4), isTrue);
+      expect(PtpShootingSafety.isForbiddenForVendor(0x9101, 0x04a9), isFalse);
+
+      // Keep only the exact non-shooting setup / restore commands.
+      expect(
+        PtpShootingSafety.isAllowed(0x9005, vendorId: 0x1a98, params: [0]),
+        isTrue,
+      );
+      expect(PtpShootingSafety.isAllowed(0x9006, vendorId: 0x1a98), isTrue);
+      expect(
+        PtpShootingSafety.isAllowed(
+          0x1016,
+          vendorId: 0x07b4,
+          params: [0xd052],
+          data: Uint8List.fromList([1, 0]),
+        ),
+        isTrue,
+      );
+      expect(
+        PtpShootingSafety.isAllowed(
+          0x1016,
+          vendorId: 0x33a2,
+          params: [0xd052],
+          data: Uint8List.fromList([2, 0]),
+        ),
+        isTrue,
+      );
+      expect(
+        PtpShootingSafety.isAllowed(
+          0x940a,
+          vendorId: 0x04da,
+          params: [0x08000090],
+        ),
+        isTrue,
+      );
+
+      // No unverified proprietary commands are inherited by the remaining
+      // generic-only families.
+      for (final vendor in [0x0a17, 0x05ca, 0x25fb, 0x2756, 0x22db, 0xffff]) {
+        expect(PtpShootingSafety.isAllowed(0x9035, vendorId: vendor), isFalse);
+      }
+      expect(PtpShootingSafety.isAllowed(0x9035, vendorId: 0x1003), isFalse);
     },
   );
 

@@ -27,30 +27,32 @@ class PtpShootingSafety {
   /// is ControlDevice; Canon 0x9110 is SetDevicePropValueEx while Panasonic
   /// 0x9110 is Get_Object infos. Sony 0x9206 is a read-only descriptor query,
   /// while Nikon 0x9206 is AFDriveCancel; Sony 0x9206 stays default-denied
-  /// because AirPix does not need it. Source: libgphoto2/camlibs/ptp2/ptp.h.
+  /// because AirPix does not need it. 0x9402 is also reused (Canon DV XML
+  /// overwrite, Nikon spot-WB, Panasonic GetProperty, Olympus date/time,
+  /// Sigma GIMBAL close). Source: libgphoto2/camlibs/ptp2/ptp.h plus Sigma fp
+  /// bridge notes.
   ///
   /// Keys below are USB VID values from the native USB device descriptor.
   /// They are NOT PTP DeviceInfo VendorExtensionID values (e.g. Canon 0x0B,
   /// Nikon 0x0A). The native guards use the same USB VID namespace.
   static const Map<int, Set<int>> vendorForbiddenCommands = {
     0x04a9: {
-      0x910b, // Canon SendPartialObject (writes to camera)
-      0x910c, // Canon SetObjectAttributes
-      0x910e, // Canon SetObjectTime
-      0x910f, // Canon RemoteRelease
-      0x9110, // Canon SetDevicePropValueEx
-      0x9118, 0x9119, // Canon CancelTransfer / ResetTransfer
-      0x911b, 0x911c, // Canon SetUILock / ResetUILock
-      0x911d, 0x911e, 0x911f, // KeepDeviceOn / SetNullPacketMode / firmware
-      0x9121,
-      0x9122,
-      0x9124, // CancelTransferDT / SetWftProfile / SetProfileToWft
-      0x9125, 0x9126, // BulbStart / BulbEnd
-      0x9128, 0x9129, // RemoteReleaseOn / RemoteReleaseOff
-      0x9130, 0x9131, 0x9133, 0x9134, 0x9137,
-      0x9151, // InitiateViewfinder
-      0x9201, 0x9202, // DriveFocusToEdge / DriveFocus
-      0x9402, // DV overwrite contents XML
+      // Legacy Canon PTP controls: UI lock, release control, viewfinder,
+      // AE/AF/AWB, focus, custom settings, upload and USB-protocol changes.
+      0x9002, 0x9003, 0x9004, 0x9005, 0x9008, 0x9009, 0x900a,
+      0x900b, 0x900c, 0x900d, 0x9011, 0x9014, 0x9015, 0x9017,
+      0x9019, 0x901a, 0x901c, 0x901f, 0x9022, 0x9023, 0x9024,
+      0x9025, 0x9026, 0x9032, 0x9034,
+      // EOS commands: writes, release, UI lock, firmware, bulb, modes,
+      // lens/focus, viewfinder, image metadata and inner-camera operations.
+      0x910b, 0x910c, 0x910e, 0x910f, 0x9110, 0x9118, 0x9119,
+      0x911b, 0x911c, 0x911d, 0x911e, 0x911f, 0x9120, 0x9121,
+      0x9122, 0x9124, 0x9125, 0x9126, 0x9128, 0x9129, 0x912a,
+      0x912b, 0x9130, 0x9131, 0x9133, 0x9134, 0x9137, 0x9138,
+      0x9139, 0x913a, 0x913b, 0x913c, 0x913d, 0x913e, 0x9140,
+      0x9141, 0x9142, 0x9143, 0x9144, 0x9146, 0x9148, 0x914b,
+      0x914c, 0x914d, 0x9150, 0x9151, 0x9152, 0x9154, 0x9155,
+      0x9156, 0x9157, 0x9158, 0x9201, 0x9202, 0x9402,
     },
     0x04b0: {
       0x9007, 0x9008, 0x9009, 0x9010, // profile upload/delete/advanced transfer
@@ -69,19 +71,67 @@ class PtpShootingSafety {
       0x96f2, 0x96f5, 0x96f8, 0x96fa, // QX profile/update/control writes
     },
     0x04cb: {
-      0x9020, 0x9021, // Fuji movie capture / terminate
-      0x9026, 0x9027, // Focus point lock / reset
-      0x902c,
-      0x902d,
-      0x902e, // Shutter speed / aperture / exposure compensation
-      0x9030, // CancelInitiateCapture
-      0x9040, 0x9041, 0x9042, // SendObjectInfo / SendObject / SendPartialObject
+      // Fuji remote exposure, focus, movie, upload, AF tracking and firmware.
+      0x9020, 0x9021, 0x9026, 0x9027, 0x9028,
+      0x902c, 0x902d, 0x902e, 0x9030, 0x9040, 0x9041, 0x9042, 0x90fe,
+    },
+    0x04da: {
+      // Panasonic LUMIX: property/capture-target writes, shutter, AF/AE,
+      // setup/format/firmware, movie, power, GPS, live-view and manual focus.
+      // GetCaptureTarget (0x940A) remains allowed only with the exact
+      // existing read-only parameter used by AirPix.
+      0x9403, 0x9404, 0x9405, 0x9406, 0x940b, 0x940c, 0x940d,
+      0x9410, 0x9411, 0x9412, 0x9415, 0x9416, 0x9704,
+    },
+    0x07b4: {
+      // Olympus E-series and OM-D capture, sensor cleaning, settings,
+      // camera-control mode, focus/zoom, movie, WB and PC-pairing changes.
+      0x9101, 0x9103, 0x9106, 0x9107, 0x9108, 0x910b, 0x910c,
+      0x9481, 0x9483, 0x9487, 0x9488, 0x948c, 0x948d, 0x94a1,
+      0x94ba, 0x94bf, 0x94c1, 0x94c3, 0x9402, 0x9501,
+    },
+    0x33a2: {
+      0x9101,
+      0x9103,
+      0x9106,
+      0x9107,
+      0x9108,
+      0x910b,
+      0x910c,
+      0x9481,
+      0x9483,
+      0x9487,
+      0x9488,
+      0x948c,
+      0x948d,
+      0x94a1,
+      0x94ba,
+      0x94bf,
+      0x94c1,
+      0x94c3,
+      0x9402,
+      0x9501,
+    },
+    0x1a98: {
+      // Leica: preserve only AirPix's exact reversible 9005/9006 session.
+      // All camera settings, shutter, AF, lens, live-view, firmware and
+      // debug-object writes are forbidden.
+      0x9001, 0x9004, 0x900a, 0x900b, 0x900d, 0x900f,
+      0x9016, 0x9019, 0x901a, 0x901b,
+      0x901c, 0x901d, 0x901e, 0x9021, 0x9022, 0x9024, 0x9030,
+      0x9031, 0x9036, 0x9100, 0x9101, 0x9102, 0x9103, 0x9104,
+      0x910a, 0x910b, 0x910c, 0x910d, 0x9110, 0x9112, 0x9113,
+      0x9114, 0x9115,
     },
     0x1003: {
-      0x9016, 0x9017, 0x9018, 0x9019, // Sigma setting writes / clock adjustment
-      0x901b, 0x901c, 0x901d, // Snap / ClearImageDB single / all
-      0x9024, 0x9028, 0x902a, // SetDataGroup4 / 5 / 6
-      0x9032, 0x9034, // Set focus / movie data groups
+      // Sigma fp: settings, clock, snap, image DB, focus/movie groups.
+      0x9016, 0x9017, 0x9018, 0x9019, 0x901b, 0x901c, 0x901d,
+      0x9024, 0x9028, 0x902a, 0x902f, 0x9032, 0x9034, 0x9035,
+      0x9038,
+      // Sigma GIMBAL session: locks body controls and can trigger capture,
+      // autofocus, focus movement, movie recording and parameter changes.
+      0x9401, 0x9402, 0x9404, 0x9411, 0x9412, 0x9413, 0x9414,
+      0x9421, 0x9422, 0x9423, 0x9424, 0x9431, 0x9433,
     },
   };
 
