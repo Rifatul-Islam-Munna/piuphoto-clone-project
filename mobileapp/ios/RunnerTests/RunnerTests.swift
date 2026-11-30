@@ -84,6 +84,19 @@ class RunnerTests: XCTestCase {
     else { DispatchQueue.main.sync(execute: verify) }
   }
 
+  func testFujiOnlyRestoresBodyPriority() {
+    XCTAssertTrue(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04CB,
+        parameters: [0xD207], outgoing: Data([1, 0])))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04CB,
+        parameters: [0xD207], outgoing: Data([2, 0])))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04CB,
+        parameters: [0xD208], outgoing: Data([1, 0])))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04B0,
+        parameters: [0xD207], outgoing: Data([1, 0])))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x100B, vendorID: 0x04CB,
+        parameters: [1, 0]))
+  }
+
   func testSonyPriorityReleaseCannotEnablePCControlOrChangeOtherProperties() {
     for params in [[0xD25A], [0xD25A, 1]] as [[UInt32]] {
       XCTAssertTrue(PtpShootingSafety.isAllowed(0x9205, vendorID: 0x054C,

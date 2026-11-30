@@ -62,6 +62,16 @@ class PtpShootingSafety {
           data.length == 1 &&
           data[0] == 0;
     }
+    // Fujifilm D207=1 returns control to the physical shutter; D207=2
+    // (PC priority) and every other property write remain forbidden.
+    if (vendorId == 0x04cb && opcode == 0x1016) {
+      return params.length == 1 &&
+          params.single == 0xd207 &&
+          data != null &&
+          data.length == 2 &&
+          data[0] == 1 &&
+          data[1] == 0;
+    }
     // The other writable exception is the reversible OM connection handshake.
     if (olympus && opcode == 0x1016) {
       return params.length == 1 &&

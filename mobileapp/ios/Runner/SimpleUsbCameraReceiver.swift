@@ -240,6 +240,19 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
         "transport": sony.transportType ?? ""
       ]
       waitingStart?(FlutterError(code: code, message: message, details: details))
+    } else if tetherMode, let fuji = detected ?? camera, fuji.usbVendorID == 0x04CB {
+      // Keep the Fuji USB identity and actual framework state when iOS cannot
+      // expose raw PTP. Do not bypass Apple's USB capability requirement.
+      let details: [String: Any] = [
+        "camera": fuji.name ?? "Fujifilm camera",
+        "vendorId": Int(fuji.usbVendorID),
+        "productId": Int(fuji.usbProductID),
+        "transport": fuji.transportType ?? "",
+        "hasOpenSession": fuji.hasOpenSession,
+        "ptpAvailable": fuji.capabilities.contains(
+          ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue)
+      ]
+      waitingStart?(FlutterError(code: code, message: message, details: details))
     } else {
       waitingStart?(failure(code, message))
     }
@@ -637,7 +650,10 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
       }
     }
     if let id = sessionId {
-      scheduleTimeout(for: id, seconds: 30, message: "Camera did not expose the required USB protocol. Check its tether / PC Remote mode and iPhone camera permissions.")
+      let message = tetherMode && found.usbVendorID == 0x04CB
+        ? "Fujifilm did not expose USB PTP to iOS. Select USB TETHER SHOOTING AUTO/FIXED (USB transport), unlock the iPhone and reconnect."
+        : "Camera did not expose the required USB protocol. Check its tether / PC Remote mode and iPhone camera permissions."
+      scheduleTimeout(for: id, seconds: 30, message: message)
     }
     emit("status", message: "Found \(found.name ?? "USB camera"). Opening photo access.")
     found.requestOpenSession()

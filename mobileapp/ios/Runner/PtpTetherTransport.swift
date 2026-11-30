@@ -508,6 +508,10 @@ enum PtpShootingSafety {
     if vendorID == 0x054C && opcode == 0x9205 {
       return (parameters == [0xD25A] || parameters == [0xD25A, 1]) && outgoing == Data([0])
     }
+    // Fujifilm: allow only Camera Priority, never PC Priority or other writes.
+    if vendorID == 0x04CB && opcode == 0x1016 {
+      return parameters == [0xD207] && outgoing == Data([1, 0])
+    }
     if olympus && opcode == 0x1016 {
       guard parameters == [0xD052], let outgoing = outgoing else { return false }
       // Only begin/restore the OM connection; no shooting-setting writes.

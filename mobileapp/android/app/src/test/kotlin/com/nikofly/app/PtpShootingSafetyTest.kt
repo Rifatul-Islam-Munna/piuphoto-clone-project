@@ -7,6 +7,13 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class PtpShootingSafetyTest {
+    @Test fun fujiOnlyRestoresBodyPriority() {
+        assertTrue(PtpShootingSafety.isAllowed(0x1016, 0x04cb, listOf(0xd207L), byteArrayOf(1, 0)))
+        assertFalse(PtpShootingSafety.isAllowed(0x1016, 0x04cb, listOf(0xd207L), byteArrayOf(2, 0)))
+        assertFalse(PtpShootingSafety.isAllowed(0x1016, 0x04cb, listOf(0xd208L), byteArrayOf(1, 0)))
+        assertFalse(PtpShootingSafety.isAllowed(0x1016, 0x04a9, listOf(0xd207L), byteArrayOf(1, 0)))
+        assertFalse(PtpShootingSafety.isAllowed(0x100b, 0x04cb, listOf(1L, 0L)))
+    }
     @Test fun sonyPriorityReleaseCannotEnablePCControl() {
         for (params in listOf(listOf(0xd25aL), listOf(0xd25aL, 1L))) {
             assertTrue(PtpShootingSafety.isAllowed(0x9205, 0x054c, params, byteArrayOf(0)))

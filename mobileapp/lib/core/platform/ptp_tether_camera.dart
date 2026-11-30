@@ -114,8 +114,11 @@ class _TetherRun {
   bool sonyConnected = false;
   bool fullObjectOnly = false;
   // Some Fuji tether connections expose card objects as well as host events.
-  // Probe only read-only PTP operations; no mode switch or shutter command.
+  // Object discovery is read-only; no mode switch or shutter command.
   bool fujiCardPolling = false;
+  // Some tether bodies do not enumerate storage IDs at all. Use the
+  // successful Fujifilm capture-store selector for the whole session.
+  int? fujiCaptureStore;
   bool ready = false;
   bool stopping = false;
   bool disconnected = false;
@@ -508,9 +511,24 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   }
 
   Future<void> _preparePanasonic(_TetherRun run) async {
-    // Require the tether capture capability, but NEVER invoke the shutter.
-    // PC(Storage) / PictBridge card access alone is not a shooting connection.
-    _requireOperations(run, [0x9404, 0x940a, 0x1004, 0x1007, 0x1008, 0x1009]);
+    // libgphoto2 fixup_cached_deviceinfo documents omitted vendor capture
+    // operations on Panasonic USB product 2382 (GH5/G9 family). Do not
+    // extend that workaround to Leica SL3 or other vendors with the same PID.
+    final connection = run.connection!;
+    final incompleteDeviceInfo =
+        connection.vendorId == 0x04da &&
+        connection.productId == 0x2382 &&
+        run.info!.vendorExtensionId == 28;
+    _requireOperations(run, [
+      if (!incompleteDeviceInfo) 0x9404,
+      0x940a,
+      0x1004,
+      0x1007,
+      0x1008,
+      0x1009,
+    ]);
+    // The read-only capture-target query must still succeed and prove SD
+    // recording. Never invoke the shutter or spoof an MTP initiator.
     await _verifyPanasonicRecording(run);
   }
 
@@ -535,6 +553,57 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     return PtpTetherCodec.decodeValue(4, reply.data) as int;
   }
 
+  // The OM-D upstream driver reads D052 through its property descriptor.
+  // The camera can ACK a write well before its controls actually settle.
+  Future<PtpProperty> _olympusControlDescriptor(
+    _TetherRun run, {
+    bool duringClose = false,
+    int busyRetries = 3,
+  }) async {
+    final request = _command(
+      run,
+      0x1014,
+      params: [0xd052],
+      duringClose: duringClose,
+      busyRetries: busyRetries,
+    );
+    final reply = duringClose
+        ? await request.timeout(const Duration(seconds: 2))
+        : await request;
+    final control = PtpTetherCodec.decodeProperty(reply.data);
+    if (control.code != 0xd052 ||
+        control.type != 4 ||
+        !const [1, 2].contains(control.intValue)) {
+      throw const FormatException('Unsupported OM connection-mode descriptor');
+    }
+    return control;
+  }
+
+  Future<bool> _awaitOlympusControl(
+    _TetherRun run,
+    int expected, {
+    bool duringClose = false,
+  }) async {
+    final limit = duringClose ? 30 : 50;
+    final clock = Stopwatch()..start();
+    final deadline = Duration(seconds: duringClose ? 3 : 5);
+    for (var attempt = 0; attempt <= limit; attempt++) {
+      if (attempt > 0 && clock.elapsed >= deadline) break;
+      try {
+        final control = await _olympusControlDescriptor(
+          run,
+          duringClose: duringClose,
+          busyRetries: 0,
+        );
+        if (control.intValue == expected) return true;
+      } on PtpTetherCommandException catch (error) {
+        if (error.responseCode != 0x2019) rethrow;
+      }
+      if (attempt < limit) await _delay(const Duration(milliseconds: 100));
+    }
+    return false;
+  }
+
   Future<void> _prepareOlympus(_TetherRun run) async {
     // 0x9486 identifies the OM-D PTP dialect, not the older XML/PictBridge
     // control protocol. Advertised properties alone are insufficient.
@@ -555,20 +624,23 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             'card-recording properties. Select RAW/Control and reconnect.',
       );
     }
-    final reply = await _command(run, 0x1014, params: [0xd052]);
-    final control = PtpTetherCodec.decodeProperty(reply.data);
-    if (control.code != 0xd052 ||
-        control.type != 4 ||
-        !const [1, 2].contains(control.intValue)) {
-      throw const FormatException('Unsupported OM connection-mode descriptor');
-    }
+    final control = await _olympusControlDescriptor(run);
     final original = await _olympusValue(run, 0xd052);
     if (original != control.intValue || !const [1, 2].contains(original)) {
       throw const FormatException('OM connection-mode readback disagrees');
     }
     // Keep originals on the card. Never write the capture target.
     await _verifyOlympusRecording(run, verifyControl: false);
-    await _cardHandles(run); // Prime card access before PC-session negotiation.
+    // libgphoto2 primes the filesystem before entering PC mode, then
+    // re-reads storage IDs because a pre-transition listing can contain only
+    // a placeholder storage. Do not skip real transport/framing failures.
+    if (original == 2) {
+      try {
+        await _cardHandles(run, requireStorage: false);
+      } on PtpTetherCommandException catch (error) {
+        if (error.responseCode != 0x2008) rethrow; // InvalidStorageID
+      }
+    }
     if (original == 2) {
       _requireOperations(run, [0x1016]);
       if (!control.writable ||
@@ -591,9 +663,15 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         params: [0xd052],
         data: PtpTetherCodec.encodeValue(4, 1),
       );
-      await _delay(const Duration(milliseconds: 100));
+      if (!await _awaitOlympusControl(run, 1)) {
+        throw PlatformException(
+          code: 'TETHER_CAMERA_SETTING_REQUIRED',
+          message: 'OM camera did not finish entering RAW/Control mode.',
+        );
+      }
     }
     await _verifyOlympusRecording(run);
+    // _prepare baselines the actual card storage after this transition.
   }
 
   Future<void> _verifyOlympusRecording(
@@ -601,7 +679,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     bool verifyControl = true,
   }) async {
     final target = await _olympusValue(run, 0xd0dc);
-    final control = verifyControl ? await _olympusValue(run, 0xd052) : 1;
+    final control = verifyControl
+        ? (await _olympusControlDescriptor(run)).intValue
+        : 1;
     if (target != 2 || control != 1) {
       throw PlatformException(
         code: run.ready
@@ -642,14 +722,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       );
     }
     _requireOperations(run, [0x1015, 0x1008, 0x1009]);
-    if (!run.info!.properties.contains(PtpTetherPropertyCode.fujiUsbMode)) {
-      throw PlatformException(
-        code: 'TETHER_MODE_UNSUPPORTED',
-        message:
-            'This Fujifilm connection does not expose its USB tether-mode '
-            'property. Select USB TETHER SHOOTING AUTO/FIXED and reconnect.',
-      );
-    }
+    // Fujifilm bodies can omit vendor properties from standard DeviceInfo.
+    // Probe the mode directly, but still require a verified tether-mode value.
+    // Never write a USB mode or fall back to mass storage.
     final mode = await _command(
       run,
       PtpTetherOperation.getPropertyValue,
@@ -666,15 +741,15 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       );
     }
     run.fujiUsbMode = value;
+    await _prepareFujiPriority(run);
     final events = run.info!.events;
     final hasPhotoEvents = events.contains(0xc004) || events.contains(0x4002);
-    // Prefer read-only card polling when this tether mode actually exposes
-    // standard storage/handle commands. It works even if event notifications
-    // are missing. Never turn on card-reader mode to obtain those commands.
-    if (run.operations.containsAll([0x1004, 0x1007, 0x1008, 0x1009])) {
+    // libgphoto2/libfuji reconcile ObjectAdded with GetObjectHandles; the
+    // temporary capture store may be reachable without GetStorageIDs.
+    if (run.operations.contains(0x1007)) {
       try {
-        final handles = await _cardHandles(run, requireStorage: false);
-        if (run.storageIds.isNotEmpty) {
+        final handles = await _prepareFujiHandles(run);
+        if (run.storageIds.isNotEmpty || run.fujiCaptureStore != null) {
           run.fujiCardPolling = true;
           run.baselineHandles.addAll(handles);
           run.observedHandles.addAll(handles);
@@ -686,7 +761,13 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         // card listing. Only a documented unsupported/busy PTP response
         // permits the existing event-based receiver to continue.
         if (!hasPhotoEvents ||
-            !const {0x2005, 0x2009, 0x2019}.contains(error.responseCode)) {
+            !const {
+              0x2005,
+              0x2008,
+              0x2009,
+              0x2019,
+              0x201d,
+            }.contains(error.responseCode)) {
           rethrow;
         }
       }
@@ -700,6 +781,78 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             'USB TETHER SHOOTING mode; AirPix cannot safely monitor this mode.',
       );
     }
+  }
+
+  // The upstream Fuji drivers use D207=1 for camera/body priority. Only
+  // restore it if the physical Fujifilm USB device reports PC priority;
+  // never take host priority or trigger a capture.
+  Future<void> _prepareFujiPriority(_TetherRun run) async {
+    if (run.connection!.vendorId != 0x04cb) return;
+    const property = 0xd207;
+    Future<int?> readPriority() async {
+      final response = await _command(run, 0x1015, params: [property]);
+      return response.data.length == 2
+          ? PtpTetherCodec.decodeValue(4, response.data) as int?
+          : null;
+    }
+
+    int? priority;
+    try {
+      priority = await readPriority();
+    } on PtpTetherCommandException catch (error) {
+      if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
+      // Older bodies may not expose D207. Do not guess a write.
+      return;
+    }
+    if (priority == 2) {
+      await _command(
+        run,
+        0x1016,
+        params: [property],
+        data: PtpTetherCodec.encodeValue(4, 1),
+      );
+      priority = await readPriority();
+    }
+    if (priority != 1) {
+      throw PlatformException(
+        code: 'TETHER_CAMERA_SETTING_REQUIRED',
+        message:
+            'Fujifilm camera priority could not be confirmed. '
+            'Release PC control and reconnect in USB tether shooting mode.',
+      );
+    }
+  }
+
+  Future<Set<int>> _fujiStoreHandles(_TetherRun run, int storage) async {
+    final result = await _command(run, 0x1007, params: [storage, 0, 0]);
+    return PtpTetherCodec.decodeUint32Array(result.data).toSet();
+  }
+
+  Future<Set<int>> _prepareFujiHandles(_TetherRun run) async {
+    // A valid storage listing is preferred so old files can be baselined
+    // and the live-view preview store is excluded. On models that reject
+    // listing, the upstream still/all-store queries are read-only alternatives.
+    const unsupported = {0x2005, 0x2008, 0x201d};
+    if (run.operations.contains(0x1004)) {
+      try {
+        final handles = await _cardHandles(run, requireStorage: false);
+        if (run.storageIds.isNotEmpty) return handles;
+      } on PtpTetherCommandException catch (error) {
+        if (!unsupported.contains(error.responseCode)) rethrow;
+        run.storageIds.clear();
+      }
+    }
+    // mikefsq/ptp: dedicated still store. libfuji/libgphoto2: all stores.
+    for (final storage in const [0x10000001, 0xffffffff]) {
+      try {
+        final handles = await _fujiStoreHandles(run, storage);
+        run.fujiCaptureStore = storage;
+        return handles;
+      } on PtpTetherCommandException catch (error) {
+        if (!unsupported.contains(error.responseCode)) rethrow;
+      }
+    }
+    return <int>{};
   }
 
   String _unsupportedCameraGuidance(
@@ -1139,9 +1292,17 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     bool requireStorage = true,
   }) async {
     final response = await _command(run, 0x1004);
-    final storages = PtpTetherCodec.decodeUint32Array(
-      response.data,
-    ).where((id) => id != 0 && id != 0xffffffff).toSet();
+    final storages = PtpTetherCodec.decodeUint32Array(response.data)
+        .where(
+          (id) =>
+              id != 0 &&
+              id != 0xffffffff &&
+              (run.family != _TetherFamily.fuji || id != 0x10000002) &&
+              ((run.family != _TetherFamily.panasonic &&
+                      run.family != _TetherFamily.olympus) ||
+                  id != 0x80000001),
+        )
+        .toSet();
     if (run.ready &&
         (storages.length != run.storageIds.length ||
             !storages.every(run.storageIds.contains))) {
@@ -1523,7 +1684,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         } else if (run.family == _TetherFamily.olympus) {
           await _verifyOlympusRecording(run);
         }
-        final handles = await _cardHandles(run);
+        final handles = run.fujiCaptureStore != null
+            ? await _fujiStoreHandles(run, run.fujiCaptureStore!)
+            : await _cardHandles(run);
         // A previous InvalidObjectHandle can refer to a removed or temporary
         // card entry. Retire that hint only when a subsequent complete scan
         // also confirms it absent. Host/RAM transfers are not card entries.
@@ -1547,6 +1710,19 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         }
         run.eventHandles.addAll(handles.difference(run.observedHandles));
         run.lastCardScan = _now();
+      } else if (run.eventHandles.any(
+        (handle) =>
+            !run.baselineHandles.contains(handle) &&
+            !run.ignoredHandles.contains(handle),
+      )) {
+        // An event can arrive between full scans. Recheck the recording
+        // target before acting on it; a host-only mode must not slip through
+        // that interval. Keep the extra queries specific to these two brands.
+        if (run.family == _TetherFamily.panasonic) {
+          await _verifyPanasonicRecording(run);
+        } else if (run.family == _TetherFamily.olympus) {
+          await _verifyOlympusRecording(run);
+        }
       }
       for (final handle in run.eventHandles.toList()) {
         _checkActive(run);
@@ -1640,12 +1816,19 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       if (error is! PtpTetherCommandException ||
           error.opcode != 0x1008 ||
           run.hostTransferHandles.contains(handle) ||
-          (error.responseCode != 0x2009 && error.responseCode != 0x2019)) {
+          (error.responseCode != 0x2009 &&
+              error.responseCode != 0x2019 &&
+              !(run.family == _TetherFamily.fuji &&
+                  error.responseCode == 0x200f))) {
         // Transport, framing, permission and consumptive-buffer failures must
         // never be mistaken for a still-writing card photograph.
         rethrow;
       }
-      if (error.responseCode == 0x2009) run.missingMetadataHandles.add(handle);
+      // Fujifilm X-T3 may report AccessDenied for an already-consumed
+      // temporary object. Retire it only after a complete scan confirms absence.
+      if (error.responseCode == 0x2009 || error.responseCode == 0x200f) {
+        run.missingMetadataHandles.add(handle);
+      }
       _retryMetadataLater(run, handle);
       return false;
     }
@@ -1713,6 +1896,24 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     final metadata = await _photoMetadata(run, handle, busyRetries: 0);
     _checkActive(run);
     final info = metadata.info;
+    if ((run.family == _TetherFamily.panasonic ||
+            run.family == _TetherFamily.olympus) &&
+        info.storage == 0x80000001) {
+      // Upstream excludes the virtual SDRAM store from normal card listing.
+      // Catalog and event hints must not reintroduce its preview/RAM objects.
+      run.ignoredHandles.add(handle);
+      run.observedHandles.add(handle);
+      run.eventHandles.remove(handle);
+      return;
+    }
+    if (run.family == _TetherFamily.fuji && info.storage == 0x10000002) {
+      // The all-store fallback may include the separate live-view store.
+      // Preview frames are not physical-shutter photographs.
+      run.ignoredHandles.add(handle);
+      run.observedHandles.add(handle);
+      run.eventHandles.remove(handle);
+      return;
+    }
     if (!_isPhoto(info)) {
       if (info.format == 0x3001 ||
           const {
@@ -2112,13 +2313,7 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             data: PtpTetherCodec.encodeValue(4, original),
             duringClose: true,
           ).timeout(const Duration(seconds: 2));
-          final reply = await _command(
-            run,
-            0x1015,
-            params: [0xd052],
-            duringClose: true,
-          ).timeout(const Duration(seconds: 2));
-          if (PtpTetherCodec.decodeValue(4, reply.data) != original) {
+          if (!await _awaitOlympusControl(run, original, duringClose: true)) {
             throw const FormatException('OM connection mode was not restored');
           }
           run.olympusRestoreRequired = false;

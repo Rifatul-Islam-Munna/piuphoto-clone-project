@@ -1583,6 +1583,36 @@ void main() {
         expect((await camera.pending('both')).first.name, 'NEW.JPG');
       });
 
+      test(
+        '${brand.name} checks recording mode on events between scans',
+        () async {
+          final link = _CameraLink(brand);
+          final camera = _transport(
+            link,
+            cardScanInterval: const Duration(days: 1),
+          );
+          addTearDown(() async {
+            await camera.stop('event-mode-change');
+            await link.dispose();
+          });
+          await camera.start('event-mode-change');
+          link.panasonicTarget = 1;
+          link.olympusTarget = 1;
+          link.addCard(3, const _Photo('HOST.JPG', 24));
+          link.eventsController.add({
+            'sessionId': 'event-mode-change',
+            'type': 'ptpEvent',
+            'data': _usbEvent(brand == _Brand.panasonic ? 0xc108 : 0xc102, 3),
+          });
+          await expectLater(
+            camera.pending('event-mode-change'),
+            _error('TETHER_MODE_CHANGED'),
+          );
+          expect(link.metadataHandles, isNot(contains(3)));
+          expect(link.downloads, isEmpty);
+        },
+      );
+
       test('${brand.name} stops polling when card recording changes', () async {
         final link = _CameraLink(brand);
         final camera = _transport(link);
@@ -1632,6 +1662,55 @@ void main() {
       expect(link.calls.where((c) => c.opcode == 0x940b), isEmpty);
     });
 
+    test('LUMIX GH5 known USB firmware may omit capture capability', () async {
+      final link = _CameraLink(_Brand.panasonic)
+        ..productId = 0x2382
+        ..unavailableOperations.add(0x9404);
+      final camera = _transport(link);
+      addTearDown(() async {
+        await camera.stop('lumix-fixup');
+        await link.dispose();
+      });
+      await camera.start('lumix-fixup');
+      link.addCard(41, const _Photo('GH5.JPG', 32));
+      final shot = (await camera.pending('lumix-fixup')).single;
+      await camera.download('lumix-fixup', shot.id);
+      expect(link.downloads.single.handle, 41);
+      await camera.acknowledge('lumix-fixup', [shot.id]);
+      expect(
+        link.calls.where((c) => c.opcode == 0x9404 || c.opcode == 0x940b),
+        isEmpty,
+      );
+    });
+
+    test(
+      'LUMIX workaround is not applied to unknown product or RAM target',
+      () async {
+        for (final link in [
+          _CameraLink(_Brand.panasonic)..unavailableOperations.add(0x9404),
+          _CameraLink(_Brand.panasonic)
+            ..productId = 0x2382
+            ..unavailableOperations.add(0x9404)
+            ..panasonicTarget = 1,
+        ]) {
+          final camera = _transport(link);
+          await expectLater(
+            camera.start('lumix-reject'),
+            _error(
+              link.productId == 0x2382
+                  ? 'TETHER_CAMERA_SETTING_REQUIRED'
+                  : 'TETHER_MODE_UNSUPPORTED',
+            ),
+          );
+          expect(
+            link.calls.where((c) => c.opcode == 0x9404 || c.opcode == 0x940b),
+            isEmpty,
+          );
+          await link.dispose();
+        }
+      },
+    );
+
     test('LUMIX malformed target data closes without guessing', () async {
       final link = _CameraLink(_Brand.panasonic)..panasonicTargetReply = [0, 0];
       final camera = _transport(link);
@@ -1676,6 +1755,82 @@ void main() {
         expect(link.closed, ['off']);
       },
     );
+
+    test(
+      'OM waits for delayed control transitions and refreshes real card storage',
+      () async {
+        final link = _CameraLink(_Brand.olympus)
+          ..olympusTransitionReads = 4
+          ..olympusPlaceholderStorage = true
+          ..olympusRejectPlaceholderHandles = true;
+        link.storages.clear();
+        link.addCard(
+          50,
+          const _Photo('OLD.JPG', 24, storage: 0x10001),
+          storage: 0x10001,
+        );
+        final camera = _transport(link);
+        addTearDown(() async {
+          await camera.stop('om-delayed');
+          await link.dispose();
+        });
+        final session = await camera.start('om-delayed');
+        expect(session.baselineCount, 1);
+        expect(link.olympusControl, 1);
+        expect(await camera.pending('om-delayed'), isEmpty);
+        link.addCard(
+          51,
+          const _Photo('NEW.JPG', 24, storage: 0x10001),
+          storage: 0x10001,
+        );
+        final shot = (await camera.pending('om-delayed')).single;
+        expect(shot.name, 'NEW.JPG');
+        await camera.download('om-delayed', shot.id);
+        await camera.acknowledge('om-delayed', [shot.id]);
+        await camera.stop('om-delayed');
+        expect(link.olympusControl, 2);
+        expect(
+          link.calls.where((c) => c.opcode == 0x1016).map((c) => c.data!.first),
+          [1, 2],
+        );
+      },
+    );
+
+    for (final brand in [_Brand.panasonic, _Brand.olympus]) {
+      test(
+        '${brand.name} ignores virtual store in both scans and object events',
+        () async {
+          final link = _CameraLink(brand);
+          link.addCard(
+            60,
+            const _Photo('PREVIEW.JPG', 24, storage: 0x80000001),
+            storage: 0x80000001,
+          );
+          final camera = _transport(link);
+          addTearDown(() async {
+            await camera.stop('virtual');
+            await link.dispose();
+          });
+          final session = await camera.start('virtual');
+          expect(session.baselineCount, 0);
+          link.eventsController.add({
+            'sessionId': 'virtual',
+            'type': 'ptpEvent',
+            'data': _usbEvent(brand == _Brand.panasonic ? 0xc108 : 0xc102, 60),
+          });
+          link.addCard(61, const _Photo('CARD.JPG', 24));
+          final photos = await camera.pending('virtual');
+          expect(photos.map((photo) => photo.name), ['CARD.JPG']);
+          expect(
+            link.calls.where(
+              (c) => c.opcode == 0x1007 && c.params.first == 0x80000001,
+            ),
+            isEmpty,
+          );
+          _expectNoCaptureOrLock(link);
+        },
+      );
+    }
 
     test('OM restores the original connection mode after stop', () async {
       final link = _CameraLink(_Brand.olympus);
@@ -1868,7 +2023,9 @@ void main() {
     test(
       'Fujifilm card polling discovers photos without any event support',
       () async {
-        final link = _CameraLink(_Brand.fuji)..advertiseFujiEvents = false;
+        final link = _CameraLink(_Brand.fuji)
+          ..advertiseFujiEvents = false
+          ..advertiseFujiMode = false;
         link.addCard(7, const _Photo('BEFORE.JPG', 16));
         final camera = _transport(link);
         addTearDown(() async {
@@ -1899,7 +2056,7 @@ void main() {
       () async {
         final link = _CameraLink(_Brand.fuji)
           ..advertiseFujiEvents = false
-          ..unavailableOperations.add(0x1004);
+          ..unavailableOperations.addAll([0x1004, 0x1007]);
         final camera = _transport(link);
         addTearDown(link.dispose);
         await expectLater(
@@ -1909,6 +2066,81 @@ void main() {
         expect(link.calls.any((call) => call.opcode == 0x1004), isFalse);
       },
     );
+
+    for (final storage in [0x10000001, 0xffffffff]) {
+      test(
+        'Fujifilm polls capture store $storage without storage IDs or events',
+        () async {
+          final link = _CameraLink(_Brand.fuji)
+            ..advertiseFujiEvents = false
+            ..unavailableOperations.add(0x1004)
+            ..fujiPriority = null;
+          if (storage == 0xffffffff) {
+            link.fujiStoreRejections[0x10000001] = 0x2008;
+          }
+          link.addCard(11, const _Photo('BEFORE.JPG', 16), storage: storage);
+          final camera = _transport(link);
+          addTearDown(() async {
+            await camera.stop('fuji-store');
+            await link.dispose();
+          });
+          final session = await camera.start('fuji-store');
+          expect(session.baselineCount, 1);
+          expect(await camera.pending('fuji-store'), isEmpty);
+          link.addCard(12, const _Photo('AFTER.JPG', 24), storage: storage);
+          // A stale temporary entry must not stop delivery of another shot.
+          link.addCard(13, const _Photo('STALE.JPG', 24), storage: storage);
+          link.metadataRejections[13] = 0x200f;
+          // All-store listings can also include a preview frame.
+          if (storage == 0xffffffff) {
+            link.addCard(
+              14,
+              const _Photo('PREVIEW.JPG', 24, storage: 0x10000002),
+              storage: storage,
+            );
+          }
+          final shot = (await camera.pending('fuji-store')).single;
+          expect(shot.name, 'AFTER.JPG');
+          await camera.download('fuji-store', shot.id);
+          expect(link.downloads.single.partialOpcode, isNull);
+          await camera.acknowledge('fuji-store', [shot.id]);
+          expect(await camera.pending('fuji-store'), isEmpty);
+          expect(link.calls.where((c) => c.opcode == 0x1004), isEmpty);
+          _expectNoCaptureOrLock(link);
+        },
+      );
+    }
+
+    test(
+      'Fujifilm restores camera priority and confirms the readback',
+      () async {
+        final link = _CameraLink(_Brand.fuji)..fujiPriority = 2;
+        final camera = _transport(link);
+        addTearDown(() async {
+          await camera.stop('fuji-priority');
+          await link.dispose();
+        });
+        await camera.start('fuji-priority');
+        expect(link.fujiPriority, 1);
+        expect(link.calls.where((c) => c.opcode == 0x1016).single.params, [
+          0xd207,
+        ]);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test('Fujifilm rejects unconfirmed camera priority', () async {
+      final link = _CameraLink(_Brand.fuji)
+        ..fujiPriority = 2
+        ..fujiAcceptPriorityRelease = false;
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('fuji-priority-failed'),
+        _error('TETHER_CAMERA_SETTING_REQUIRED'),
+      );
+      _expectNoCaptureOrLock(link);
+    });
 
     for (final eventType in ['catalogHint', 'catalogAdded']) {
       test(
@@ -2632,11 +2864,12 @@ PtpTetherCameraTransport _transport(
   LiveCameraUploadMode uploadMode = LiveCameraUploadMode.newShotsOnly,
   Future<bool> Function(OtgPickedFile)? stagedExists,
   DateTime Function()? now,
+  Duration cardScanInterval = Duration.zero,
 }) => PtpTetherCameraTransport(
   link: link,
   uploadMode: uploadMode,
   eventPollInterval: const Duration(days: 1),
-  cardScanInterval: Duration.zero,
+  cardScanInterval: cardScanInterval,
   stopGracePeriod: const Duration(milliseconds: 5),
   delay: (_) async {},
   stagedFileExists: stagedExists ?? (_) async => true,
@@ -2674,11 +2907,13 @@ class _Photo {
     this.size, {
     this.captured = '20261105T120000',
     this.format = 0x3801,
+    this.storage = 1,
   });
   final String name;
   final int size;
   final String captured;
   final int format;
+  final int storage;
 }
 
 class _Call {
@@ -2722,6 +2957,7 @@ class _CameraLink implements PtpTetherLink {
   final _Brand brand;
   String model;
   int? vendorIdOverride;
+  int productId = 0;
   PlatformException? nativeCommandFailure;
   String physicalShutter = 'unknown';
   final eventsController = StreamController<Map<Object?, Object?>>.broadcast(
@@ -2756,9 +2992,17 @@ class _CameraLink implements PtpTetherLink {
   int sonyDestination = 17;
   int? sonyMemoryOverride;
   int fujiUsbMode = 5;
+  int? fujiPriority = 1;
+  bool fujiAcceptPriorityRelease = true;
+  final fujiStoreRejections = <int, int>{};
   int panasonicTarget = 0;
   List<int>? panasonicTargetReply;
   int olympusControl = 2;
+  int olympusTransitionReads = 0;
+  int olympusTransitionRemaining = 0;
+  int? olympusPendingControl;
+  bool olympusPlaceholderStorage = false;
+  bool olympusRejectPlaceholderHandles = false;
   int olympusTarget = 2;
   bool olympusWritable = true;
   bool olympusAdvertiseProperties = true;
@@ -2766,6 +3010,7 @@ class _CameraLink implements PtpTetherLink {
   bool olympusAcceptRestore = true;
   List<int> olympusChoices = [1, 2];
   bool advertiseFujiEvents = true;
+  bool advertiseFujiMode = true;
   int busyStorageResponses = 0;
   List<int> sonyDestinationChoices = [1, 16, 17];
   bool acceptPropertyWrites = true;
@@ -2782,7 +3027,7 @@ class _CameraLink implements PtpTetherLink {
     if (brand == _Brand.canon) ...{0x9110, 0x9114, 0x9115, 0x9116, 0x9117},
     if (brand == _Brand.nikon) ...{0x90c2, 0x90c7, 0x941c},
     if (brand == _Brand.sony) ...{0x9201, 0x9202, 0x9205, 0x9209},
-    if (brand == _Brand.fuji) 0x1015,
+    if (brand == _Brand.fuji) ...{0x1015, 0x1016},
     if (brand == _Brand.panasonic) ...{0x9404, 0x940a},
     if (brand == _Brand.olympus) ...{0x9486, 0x1014, 0x1015, 0x1016},
   }.difference(unavailableOperations);
@@ -2818,6 +3063,7 @@ class _CameraLink implements PtpTetherLink {
             _Brand.pentax => 0x0a17,
             _Brand.unknown => 0,
           }),
+      productId: productId,
       physicalShutter: physicalShutter,
     );
   }
@@ -2848,9 +3094,24 @@ class _CameraLink implements PtpTetherLink {
           busyStorageResponses--;
           return PtpTetherResponse(responseCode: 0x2019);
         }
+        if (brand == _Brand.olympus &&
+            olympusPlaceholderStorage &&
+            olympusControl == 2) {
+          return _ok(_array32([1]));
+        }
         return _ok(_array32(storages.keys.toList()));
       case 0x1007:
         expect(params.sublist(1), [0, 0]);
+        if (brand == _Brand.olympus &&
+            olympusRejectPlaceholderHandles &&
+            olympusControl == 2 &&
+            params.first == 1) {
+          return PtpTetherResponse(responseCode: 0x2008);
+        }
+        final rejection = fujiStoreRejections[params.first];
+        if (brand == _Brand.fuji && rejection != null) {
+          return PtpTetherResponse(responseCode: rejection);
+        }
         return _ok(_array32(storages[params.first] ?? []));
       case 0x1008:
         metadataHandles.add(params.single);
@@ -2966,6 +3227,14 @@ class _CameraLink implements PtpTetherLink {
       case 0x1014:
         expect(brand, _Brand.olympus);
         expect(params, [0xd052]);
+        if (olympusPendingControl != null) {
+          if (olympusTransitionRemaining > 0) {
+            olympusTransitionRemaining--;
+          } else {
+            olympusControl = olympusPendingControl!;
+            olympusPendingControl = null;
+          }
+        }
         return _ok([
           ..._u16(0xd052),
           ..._u16(4),
@@ -2977,13 +3246,24 @@ class _CameraLink implements PtpTetherLink {
           for (final value in olympusChoices) ..._u16(value),
         ]);
       case 0x1016:
+        if (brand == _Brand.fuji) {
+          expect(params, [0xd207]);
+          expect(outData, [1, 0]);
+          if (fujiAcceptPriorityRelease) fujiPriority = 1;
+          return _ok();
+        }
         expect(brand, _Brand.olympus);
         expect(params, [0xd052]);
         final value = PtpTetherCodec.decodeValue(4, outData!) as int;
         expect([1, 2], contains(value));
         if ((value == 1 && olympusAcceptStart) ||
             (value == 2 && olympusAcceptRestore)) {
-          olympusControl = value;
+          if (olympusTransitionReads > 0) {
+            olympusPendingControl = value;
+            olympusTransitionRemaining = olympusTransitionReads;
+          } else {
+            olympusControl = value;
+          }
         }
         return _ok();
       case 0x1015:
@@ -2994,6 +3274,11 @@ class _CameraLink implements PtpTetherLink {
           );
         }
         expect(brand, _Brand.fuji);
+        if (params.single == 0xd207) {
+          final priority = fujiPriority;
+          if (priority == null) return PtpTetherResponse(responseCode: 0x200a);
+          return _ok(_u16(priority));
+        }
         expect(params, [PtpTetherPropertyCode.fujiUsbMode]);
         return _ok(_u16(fujiUsbMode));
       case 0x9205:
@@ -3080,7 +3365,8 @@ class _CameraLink implements PtpTetherLink {
         if (brand == _Brand.fuji) 0xc004 else 0x4002,
     ]),
     ..._array16([
-      if (brand == _Brand.fuji) PtpTetherPropertyCode.fujiUsbMode,
+      if (brand == _Brand.fuji && advertiseFujiMode)
+        PtpTetherPropertyCode.fujiUsbMode,
       if (brand == _Brand.olympus && olympusAdvertiseProperties) ...[
         0xd052,
         0xd0dc,
@@ -3133,7 +3419,7 @@ List<int> _string(String value) => value.isEmpty
         0,
       ];
 List<int> _objectInfo(_Photo photo) => [
-  ..._u32(1),
+  ..._u32(photo.storage),
   ..._u16(photo.format),
   ..._u16(0),
   ..._u32(photo.size),

@@ -39,6 +39,11 @@ internal object PtpShootingSafety {
             return parameters in listOf(listOf(0xd25aL), listOf(0xd25aL, 1L)) &&
                 outgoing != null && outgoing.contentEquals(byteArrayOf(0))
         }
+        // Fujifilm: only return priority to the camera's physical controls.
+        if (vendorId == 0x04cb && opcode == 0x1016) {
+            return parameters == listOf(0xd207L) && outgoing != null &&
+                outgoing.contentEquals(byteArrayOf(1, 0))
+        }
         if (olympus && opcode == 0x1016) {
             return parameters == listOf(0xd052L) && outgoing != null &&
                 (outgoing.contentEquals(byteArrayOf(1, 0)) ||

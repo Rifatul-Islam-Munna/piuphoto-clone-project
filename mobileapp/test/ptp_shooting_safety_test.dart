@@ -3,6 +3,45 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileapp/core/platform/ptp_shooting_safety.dart';
 
 void main() {
+  test('Fujifilm may only restore body priority, not take PC control', () {
+    for (final vendor in [0, 0x04a9, 0x04b0, 0x054c, 0x04cb]) {
+      for (final params in [
+        [0xd207],
+        [0xd208],
+        [0xd207, 1],
+      ]) {
+        for (final bytes in [
+          [1, 0],
+          [2, 0],
+          [1],
+          [0, 0],
+        ]) {
+          expect(
+            PtpShootingSafety.isAllowed(
+              0x1016,
+              vendorId: vendor,
+              params: params,
+              data: Uint8List.fromList(bytes),
+            ),
+            vendor == 0x04cb &&
+                params.length == 1 &&
+                params.single == 0xd207 &&
+                bytes.length == 2 &&
+                bytes[0] == 1 &&
+                bytes[1] == 0,
+          );
+        }
+      }
+      expect(
+        PtpShootingSafety.isAllowed(
+          0x100b,
+          vendorId: vendor,
+          params: [0x10000001, 0],
+        ),
+        isFalse,
+      );
+    }
+  });
   test(
     'Sony property exception only returns priority to the physical camera',
     () {
