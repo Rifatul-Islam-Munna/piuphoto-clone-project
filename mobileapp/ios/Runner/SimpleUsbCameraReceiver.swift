@@ -518,7 +518,7 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
   }
 
   private func strictPtpDiagnostics(_ device: ICCameraDevice) -> [String: Any] {
-    [
+    var details: [String: Any] = [
       "camera": device.name ?? "USB camera",
       "vendorId": Int(device.usbVendorID),
       "productId": Int(device.usbProductID),
@@ -528,6 +528,12 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
         ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue),
       "strictPtpOnly": true
     ]
+    if let protocolName = WiredCameraLiveTransportPolicy.vendorProtocol(
+      vendorID: Int(device.usbVendorID), productID: Int(device.usbProductID)) {
+      details["vendorProtocol"] = protocolName
+      details["vendorDriverAvailable"] = false
+    }
+    return details
   }
 
   private func ptpError(_ error: PtpTetherFailure) -> FlutterError {

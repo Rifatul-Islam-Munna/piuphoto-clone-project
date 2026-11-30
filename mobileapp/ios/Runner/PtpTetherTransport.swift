@@ -479,6 +479,17 @@ enum WiredCameraLiveTransportPolicy {
     }
   }
 
+  // Identify proprietary protocols without pretending that
+  // ImageCaptureCore can access arbitrary vendor bulk endpoints.
+  static func vendorProtocol(vendorID: Int, productID: Int) -> String? {
+    switch vendorID {
+    case 0x1003: return "sigma-camera-control"
+    case 0x2756: return productID == 0x0002 ? "hasselblad-x1d-phocus" : "hasselblad-phocus"
+    case 0x22DB: return "phase-one-iqp"
+    default: return nil
+    }
+  }
+
   static func productPermitsPtp(vendorID: Int, productID: Int) -> Bool {
     // Official Phase One USB modes: IQP + PTP (000C) and IQP + PTP + MSC (000D).
     // IQP-only (0003) and IQP + MSC (000B) are not PTP.

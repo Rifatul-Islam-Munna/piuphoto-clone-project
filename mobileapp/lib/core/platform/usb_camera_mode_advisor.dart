@@ -233,11 +233,15 @@ enum _CameraBrand {
     leica =>
       'Leica: select PTP USB connection with a writable card, not Apple MFi or Mass Storage. Test the physical shutter after connecting.',
     sigma =>
-      'Sigma: use a shooting-capable PTP connection only. Camera Control on fp/fp L may disable the body controls; AirPix does not invoke remote capture or reset settings.',
+      'Sigma: select Camera Control USB mode and insert a memory card. '
+          'If AirPix prompts for a passive test, take a photo on the camera. '
+          'AirPix does not initialize the body-locking Sigma SDK or reset settings.',
     hasselblad =>
-      'Hasselblad: USB must expose shooting-capable PTP. Phocus-specific tethering and Mass Storage do not provide the required protocol.',
+      'Hasselblad: USB must expose shooting-capable PTP. The separate Phocus '
+          'vendor transport is not implemented; Mass Storage will not be used.',
     phaseOne =>
-      'Phase One: enable the PTP USB interface if available. IQP-only and Mass Storage modes are not supported by AirPix.',
+      'Phase One: enable the PTP USB interface if available. The proprietary '
+          'IQP SDK is not available for Android/iOS; Mass Storage will not be used.',
     other =>
       'Choose the camera model’s shooting-capable PTP/MTP or '
           'tether mode, not Mass Storage or a card reader.',

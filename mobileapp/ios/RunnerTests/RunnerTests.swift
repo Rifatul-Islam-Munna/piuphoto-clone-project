@@ -138,6 +138,15 @@ class RunnerTests: XCTestCase {
     }
   }
 
+  func testProprietaryUsbProtocolIdentificationDoesNotEnableControl() {
+    XCTAssertEqual(WiredCameraLiveTransportPolicy.vendorProtocol(vendorID: 0x1003, productID: 0), "sigma-camera-control")
+    XCTAssertEqual(WiredCameraLiveTransportPolicy.vendorProtocol(vendorID: 0x2756, productID: 0x0002), "hasselblad-x1d-phocus")
+    XCTAssertEqual(WiredCameraLiveTransportPolicy.vendorProtocol(vendorID: 0x2756, productID: 0xffff), "hasselblad-phocus")
+    XCTAssertEqual(WiredCameraLiveTransportPolicy.vendorProtocol(vendorID: 0x22DB, productID: 0x0003), "phase-one-iqp")
+    XCTAssertNil(WiredCameraLiveTransportPolicy.vendorProtocol(vendorID: 0x054C, productID: 0))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9035, vendorID: 0x1003))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x901C, vendorID: 0x1003))
+  }
   func testLeicaAndSigmaPTPOnly() {
     for vendor in [0x1A98, 0x1003] {
       XCTAssertNotNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: vendor))

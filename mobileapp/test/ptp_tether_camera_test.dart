@@ -311,6 +311,107 @@ void main() {
     },
   );
 
+  for (final model in ['SIGMA fp', 'SIGMA fp L']) {
+    test(
+      '$model passive test detects a fresh shot without vendor initialization',
+      () async {
+        final link = _CameraLink(_Brand.unknown)
+          ..vendorIdOverride = 0x1003
+          ..model = model
+          ..additionalOperations.addAll([0x9035, 0x902f, 0x902c, 0x9015]);
+        link.addCard(1, const _Photo('OLD.DNG', 24));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, const _Photo('TEST.DNG', 32));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('sigma-passive');
+          await link.dispose();
+        });
+        final session = await camera.start('sigma-passive');
+        expect(prompted, isTrue);
+        expect(session.baselineCount, 1);
+        expect(session.physicalShutter, 'unknown');
+        expect(session.message, contains('passive test'));
+        final testShot = (await camera.pending('sigma-passive')).single;
+        expect(testShot.name, 'TEST.DNG');
+        await camera.download('sigma-passive', testShot.id);
+        await camera.acknowledge('sigma-passive', [testShot.id]);
+        link.addCard(3, const _Photo('NEXT.JPG', 48));
+        expect((await camera.pending('sigma-passive')).single.name, 'NEXT.JPG');
+        expect(link.calls.every((c) => c.opcode < 0x2000), isTrue);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+  }
+
+  test(
+    'Sigma passive test cannot succeed from old photos or a virtual preview',
+    () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = 0x1003
+        ..model = 'SIGMA fp L'
+        ..additionalOperations.addAll([0x9035, 0x902f, 0x902c, 0x9015]);
+      link.addCard(1, const _Photo('OLD.DNG', 24));
+      var attempts = 0;
+      final camera = _transport(
+        link,
+        delay: (duration) async {
+          if (duration == const Duration(milliseconds: 750) &&
+              ++attempts == 1) {
+            link.addCard(
+              2,
+              const _Photo('PREVIEW.JPG', 24, storage: 0x80000001),
+            );
+          }
+        },
+      );
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('sigma-no-shot'),
+        _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
+      );
+      expect(attempts, 20);
+      expect(link.downloads, isEmpty);
+      expect(link.closed, ['sigma-no-shot']);
+      expect(link.calls.every((c) => c.opcode < 0x2000), isTrue);
+    },
+  );
+
+  test('Sigma passive test refuses a replaced memory card', () async {
+    final link = _CameraLink(_Brand.unknown)
+      ..vendorIdOverride = 0x1003
+      ..model = 'SIGMA fp'
+      ..additionalOperations.addAll([0x9035, 0x902f, 0x902c, 0x9015]);
+    link.addCard(1, const _Photo('OLD.DNG', 24));
+    final camera = _transport(
+      link,
+      delay: (duration) async {
+        if (duration == const Duration(milliseconds: 750)) {
+          link.storages.clear();
+          link.addCard(
+            2,
+            const _Photo('OTHER.DNG', 24, storage: 0x20001),
+            storage: 0x20001,
+          );
+        }
+      },
+    );
+    addTearDown(link.dispose);
+    await expectLater(
+      camera.start('sigma-card-change'),
+      _error('CAMERA_STORAGE_CHANGED'),
+    );
+    expect(link.downloads, isEmpty);
+    expect(link.closed, ['sigma-card-change']);
+  });
+
   test(
     'Sigma confirmed standard PTP receives card photos without vendor writes',
     () async {
@@ -3273,13 +3374,14 @@ PtpTetherCameraTransport _transport(
   Future<bool> Function(OtgPickedFile)? stagedExists,
   DateTime Function()? now,
   Duration cardScanInterval = Duration.zero,
+  Future<void> Function(Duration)? delay,
 }) => PtpTetherCameraTransport(
   link: link,
   uploadMode: uploadMode,
   eventPollInterval: const Duration(days: 1),
   cardScanInterval: cardScanInterval,
   stopGracePeriod: const Duration(milliseconds: 5),
-  delay: (_) async {},
+  delay: delay ?? (_) async {},
   stagedFileExists: stagedExists ?? (_) async => true,
   now: now,
 );

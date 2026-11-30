@@ -7,6 +7,17 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class PtpShootingSafetyTest {
+    @Test fun proprietaryUsbProtocolsAreIdentifiedButNotClaimedAsPtp() {
+        assertEquals("sigma-camera-control", StrictCameraPtpInterfaces.vendorProtocol(0x1003, 0))
+        assertEquals("hasselblad-x1d-phocus", StrictCameraPtpInterfaces.vendorProtocol(0x2756, 0x0002))
+        assertEquals("hasselblad-phocus", StrictCameraPtpInterfaces.vendorProtocol(0x2756, 0xffff))
+        assertEquals("phase-one-iqp", StrictCameraPtpInterfaces.vendorProtocol(0x22db, 0x0003))
+        assertEquals(null, StrictCameraPtpInterfaces.vendorProtocol(0x054c, 0))
+        assertFalse(StrictCameraPtpInterfaces.allows(0x2756, 0, listOf(255), 255))
+        assertFalse(StrictCameraPtpInterfaces.allows(0x22db, 0, listOf(255, 6), 255))
+        assertFalse(PtpShootingSafety.isAllowed(0x9035, 0x1003))
+        assertFalse(PtpShootingSafety.isAllowed(0x901c, 0x1003))
+    }
     @Test fun newStandardPtpAdaptersNeverClaimScsiIqpOrMassStorage() {
         for (vendor in listOf(0x0a17, 0x25fb, 0x05ca, 0x2756, 0x22db)) {
             assertTrue(StrictCameraPtpInterfaces.standardInterfaceOnly(vendor))

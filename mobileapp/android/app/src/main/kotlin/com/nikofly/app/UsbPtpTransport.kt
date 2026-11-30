@@ -30,6 +30,15 @@ internal object StrictCameraPtpInterfaces {
     fun productPermitsPtp(vendorId: Int, productId: Int): Boolean =
         vendorId != 0x22db || productId == 0x000c || productId == 0x000d
 
+    // Classification only: the X1D uses its Phocus vendor transport and
+    // IQP is not a PTP dialect. No proprietary endpoint is claimed here.
+    fun vendorProtocol(vendorId: Int, productId: Int): String? = when (vendorId) {
+        0x1003 -> "sigma-camera-control"
+        0x2756 -> if (productId == 0x0002) "hasselblad-x1d-phocus" else "hasselblad-phocus"
+        0x22db -> "phase-one-iqp"
+        else -> null
+    }
+
     fun storageOnly(vendorId: Int, deviceClass: Int, interfaceClasses: List<Int>): Boolean =
         applies(vendorId) &&
             (deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
@@ -98,10 +107,17 @@ internal class UsbPtpTransport private constructor(
                     throw error
                 }
             }
-            throw PtpWireException(
-                "PTP_INTERFACE_UNAVAILABLE",
-                "The camera has no available PTP command interface in this USB mode. Close other camera apps and select the camera's shooting-capable USB mode.", false,
-            )
+            val protocol = StrictCameraPtpInterfaces.vendorProtocol(device.vendorId, device.productId)
+            val message = when (protocol) {
+                "hasselblad-x1d-phocus", "hasselblad-phocus" ->
+                    "Hasselblad has no available PTP interface. Its proprietary Phocus USB transport requires a separate compatible driver."
+                "phase-one-iqp" ->
+                    "Phase One has no available PTP interface. IQP needs a separate mobile CameraSDK or verified IQP driver."
+                "sigma-camera-control" ->
+                    "Sigma has no available PTP interface. Select Camera Control USB mode; AirPix does not initialize the body-locking SDK."
+                else -> "The camera has no available PTP command interface in this USB mode. Close other camera apps and select the camera's shooting-capable USB mode."
+            }
+            throw PtpWireException("PTP_INTERFACE_UNAVAILABLE", message, false)
         }
     }
 

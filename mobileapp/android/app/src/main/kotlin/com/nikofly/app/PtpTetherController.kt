@@ -395,10 +395,19 @@ internal class PtpTetherController(
         failure?.responseCode?.let { details["responseCode"] = it }
         // Keep the new adapters' USB identity even when open fails before Dart
         // obtains its connection, so the live reader cannot fall back to import.
-        if (device != null && StrictCameraPtpInterfaces.standardInterfaceOnly(device.vendorId)) {
-            details["vendorId"] = device.vendorId
-            details["productId"] = device.productId
-            details["strictPtpOnly"] = true
+        if (device != null) {
+            val protocol = StrictCameraPtpInterfaces.vendorProtocol(device.vendorId, device.productId)
+            if (StrictCameraPtpInterfaces.standardInterfaceOnly(device.vendorId) || protocol != null) {
+                details["vendorId"] = device.vendorId
+                details["productId"] = device.productId
+                details["strictPtpOnly"] = true
+            }
+            if (protocol != null) {
+                details["vendorProtocol"] = protocol
+                details["vendorDriverAvailable"] = false
+                details["interfaceClasses"] = (0 until device.interfaceCount)
+                    .map { device.getInterface(it).interfaceClass }
+            }
         }
         result.error(failure?.code ?: "PTP_TRANSPORT_FAILED", error.message ?: "The camera operation failed.",
             if (details.isEmpty()) null else details)

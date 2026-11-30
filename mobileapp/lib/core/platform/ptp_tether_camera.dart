@@ -104,6 +104,8 @@ class _TetherRun {
   int? olympusOriginalControlMode;
   bool olympusRestoreRequired = false;
   bool leicaSession = false;
+  // fp/fp L: do not claim a control session just to discover new files.
+  bool sigmaPassiveProbe = false;
   bool canReleaseAfterError = false;
   SonyDiagnostics? sonyDiagnostics;
   late final SonyErrorRecovery sonyRecovery;
@@ -366,8 +368,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         _TetherFamily.phaseOne => 'Phase One',
         _TetherFamily.standard => 'USB camera',
       };
-      final monitoring =
-          run.family == _TetherFamily.fuji && !run.fujiCardPolling
+      final monitoring = run.sigmaPassiveProbe
+          ? 'A new card photo was detected during the passive test. Verify its transfer and the physical controls; no Sigma control session was opened.'
+          : run.family == _TetherFamily.fuji && !run.fujiCardPolling
           ? 'This model requires a camera new-photo notification; its '
                 'card list is not exposed in tether mode.'
           : run.family == _TetherFamily.sony
@@ -553,6 +556,7 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       run.eventHandles.clear();
       run.hostTransferHandles.clear();
       run.lastCardScan = _now();
+      if (run.sigmaPassiveProbe) await _verifySigmaPassiveShot(run);
     }
   }
 
@@ -603,15 +607,99 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         run.info!.events.contains(0x4002) &&
         !run.operations.contains(0x9035);
     if (connection.vendorId != 0x1003 ||
-        (connection.physicalShutter != 'supported' && !standardShooting)) {
+        connection.physicalShutter == 'unsupported') {
       throw PlatformException(
         code: 'TETHER_CAMERA_UNSUPPORTED',
-        message:
-            'Sigma physical-shutter PTP is not confirmed in this USB mode. '
-            'AirPix will not take over the shutter or switch to storage.',
+        message: 'Sigma does not expose a usable physical-shutter PTP session.',
       );
     }
+    if (connection.physicalShutter != 'supported' && !standardShooting) {
+      // Match the fp/fp L vendor dialect, not every Sigma USB device.
+      // libgphoto2 camera dumps advertise standard card reads alongside
+      // ConfigApi, CloseApplication, GetCamStatus2 and GetCaptureStatus.
+      // sigma-fp-bridge distinguishes plain non-API mode from body-locking
+      // API/GIMBAL sessions. This is evidence to attempt a read-only test,
+      // NOT proof of passive tether compatibility.
+      final model = run.info!.model.toLowerCase().replaceAll(
+        RegExp(r'[^a-z0-9]'),
+        '',
+      );
+      final knownFp = const {
+        'sigmafp',
+        'sigmafpl',
+        'fp',
+        'fpl',
+      }.contains(model);
+      if (!knownFp ||
+          !run.operations.containsAll([0x9035, 0x902f, 0x902c, 0x9015])) {
+        throw PlatformException(
+          code: 'TETHER_CAMERA_UNSUPPORTED',
+          message:
+              'Sigma physical-shutter PTP is not confirmed in this USB mode. '
+              'AirPix will not take over the shutter or switch to storage.',
+        );
+      }
+      run.sigmaPassiveProbe = true;
+    }
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+  }
+
+  // No Sigma control opcodes are sent. Establish the baseline before asking
+  // for a physical shot, so pre-existing card objects cannot pass the test.
+  // Keep the new photo in the ordinary pending queue for normal transfer.
+  Future<void> _verifySigmaPassiveShot(_TetherRun run) async {
+    final stores = run.storageIds.toSet();
+    final clock = Stopwatch()..start();
+    _emit(
+      run,
+      'status',
+      'Sigma passive PTP test: take one photo using the camera shutter now. AirPix will not change your settings. Waiting for a new card photo.',
+    );
+    for (var attempt = 0; attempt < 20; attempt++) {
+      _checkActive(run);
+      if (clock.elapsed >= const Duration(seconds: 20)) break;
+      await _delay(const Duration(milliseconds: 750));
+      _checkActive(run);
+      try {
+        final handles = await _cardHandles(run);
+        if (stores.length != run.storageIds.length ||
+            !run.storageIds.containsAll(stores)) {
+          throw PlatformException(
+            code: 'CAMERA_STORAGE_CHANGED',
+            message: 'Sigma card changed during the physical-shutter test.',
+          );
+        }
+        for (final handle in handles.difference(run.baselineHandles)) {
+          _checkActive(run);
+          if (run.ignoredHandles.contains(handle)) continue;
+          try {
+            await _discoverCardPhoto(run, handle, requireListedStorage: true);
+          } on PtpTetherCommandException catch (error) {
+            if (!const {0x2009, 0x2019}.contains(error.responseCode)) rethrow;
+          } on PlatformException catch (error) {
+            if (error.code != 'CAMERA_FILE_NOT_READY') rethrow;
+          }
+          if (run.pending.isNotEmpty) {
+            run.lastCardScan = _now();
+            _emit(
+              run,
+              'status',
+              'Sigma test photo detected. Receiving without remote camera control.',
+            );
+            return;
+          }
+        }
+      } on PtpTetherCommandException catch (error) {
+        if (error.responseCode != 0x2019) rethrow;
+      }
+    }
+    throw PlatformException(
+      code: 'TETHER_PHYSICAL_SHUTTER_UNVERIFIED',
+      message:
+          'No new Sigma card photo appeared during the passive PTP test. '
+          'AirPix has not enabled the body-locking Sigma control protocol. '
+          'Reconnect and take a physical test shot when prompted.',
+    );
   }
 
   Future<void> _preparePanasonic(_TetherRun run) async {
@@ -2112,12 +2200,17 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     _TetherRun run,
     int handle, {
     bool existing = false,
+    bool requireListedStorage = false,
   }) async {
     // Busy metadata is retried on a later poll, so one writing photo cannot
     // spend several request/retry delays ahead of every other burst image.
     final metadata = await _photoMetadata(run, handle, busyRetries: 0);
     _checkActive(run);
     final info = metadata.info;
+    if (requireListedStorage && !run.storageIds.contains(info.storage)) {
+      // A temporary object or stale event is not proof of a new card photo.
+      return;
+    }
     if ((run.family == _TetherFamily.panasonic ||
             run.family == _TetherFamily.olympus ||
             run.family == _TetherFamily.leica ||
