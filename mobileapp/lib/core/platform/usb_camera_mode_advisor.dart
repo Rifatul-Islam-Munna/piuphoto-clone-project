@@ -237,11 +237,13 @@ enum _CameraBrand {
           'If AirPix prompts for a passive test, take a photo on the camera. '
           'AirPix does not initialize the body-locking Sigma SDK or reset settings.',
     hasselblad =>
-      'Hasselblad: USB must expose shooting-capable PTP. The separate Phocus '
-          'vendor transport is not implemented; Mass Storage will not be used.',
+      'Hasselblad: if a real PTP connection opens, take a test shot when prompted. '
+          'If the camera exposes only Phocus transport, use Phocus automatic export '
+          'with the optional AirPix medium-format relay. No Mass Storage.',
     phaseOne =>
-      'Phase One: enable the PTP USB interface if available. The proprietary '
-          'IQP SDK is not available for Android/iOS; Mass Storage will not be used.',
+      'Phase One: enable the PTP USB interface if available, then take a test '
+          'shot if prompted. For proprietary IQP, use Capture One with the optional '
+          'AirPix medium-format relay. No Mass Storage.',
     other =>
       'Choose the camera model’s shooting-capable PTP/MTP or '
           'tether mode, not Mass Storage or a card reader.',

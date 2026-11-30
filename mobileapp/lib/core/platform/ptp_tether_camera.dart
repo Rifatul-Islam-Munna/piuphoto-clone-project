@@ -106,6 +106,9 @@ class _TetherRun {
   bool leicaSession = false;
   // fp/fp L: do not claim a control session just to discover new files.
   bool sigmaPassiveProbe = false;
+  // Only the two medium-format adapters use this test-shot negotiation.
+  bool mediumFormatPassiveProbe = false;
+  bool mediumFormatStorageChanged = false;
   bool canReleaseAfterError = false;
   SonyDiagnostics? sonyDiagnostics;
   late final SonyErrorRecovery sonyRecovery;
@@ -368,7 +371,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         _TetherFamily.phaseOne => 'Phase One',
         _TetherFamily.standard => 'USB camera',
       };
-      final monitoring = run.sigmaPassiveProbe
+      final monitoring = run.mediumFormatPassiveProbe
+          ? 'A fresh card photo was detected in the read-only PTP test. Verify its transfer before continuing to shoot.'
+          : run.sigmaPassiveProbe
           ? 'A new card photo was detected during the passive test. Verify its transfer and the physical controls; no Sigma control session was opened.'
           : run.family == _TetherFamily.fuji && !run.fujiCardPolling
           ? 'This model requires a camera new-photo notification; its '
@@ -557,6 +562,7 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
       run.hostTransferHandles.clear();
       run.lastCardScan = _now();
       if (run.sigmaPassiveProbe) await _verifySigmaPassiveShot(run);
+      if (run.mediumFormatPassiveProbe) await _verifyMediumFormatShot(run);
     }
   }
 
@@ -969,34 +975,114 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   }
 
   void _prepareHasselblad(_TetherRun run) {
-    // No verified public Phocus USB PTP vendor driver was found. Never
-    // negotiate proprietary opcodes from another manufacturer.
-    if (!_hasStandardShootingEvidence(run)) {
+    // Phocus uses a separate vendor transport. A real PTP session can be
+    // checked read-only, but a name or a vendor bulk endpoint is not enough.
+    if (!_hasStandardShootingEvidence(run) &&
+        (run.connection!.vendorId != 0x2756 ||
+            run.connection!.physicalShutter == 'unsupported')) {
       throw PlatformException(
         code: 'TETHER_CAMERA_UNSUPPORTED',
         message:
-            'Hasselblad: the camera has not exposed shooting-capable '
-            'PTP. Phocus tethering and Mass Storage are not PTP evidence.',
+            'Hasselblad has not exposed a usable shooting PTP session. '
+            'Use Phocus with automatic export and the AirPix medium-format relay.',
       );
     }
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+    run.mediumFormatPassiveProbe = !_hasStandardShootingEvidence(run);
   }
 
   void _preparePhaseOne(_TetherRun run) {
-    // Phase One CameraSDK Linux troubleshooting documents 22db:000c
-    // (IQP+PTP) and 22db:000d (IQP+PTP+MSC). IQP itself is not PTP.
+    // Official Linux SDK docs: 22db:000c is IQP+PTP, 000d adds MSC.
+    // The native transport already isolates only the still-image interface.
     final connection = run.connection!;
     if (connection.vendorId != 0x22db ||
         !const {0x000c, 0x000d}.contains(connection.productId) ||
-        !_hasStandardShootingEvidence(run)) {
+        connection.physicalShutter == 'unsupported') {
       throw PlatformException(
         code: 'TETHER_CAMERA_UNSUPPORTED',
         message:
-            'Phase One: a shooting-capable USB PTP interface is required. '
-            'IQP-only and Mass Storage modes are not supported by AirPix.',
+            'Phase One requires a usable USB PTP interface. '
+            'For IQP-only tethering use Capture One and the AirPix medium-format relay.',
       );
     }
     _requireOperations(run, [0x1004, 0x1007, 0x1008, 0x1009]);
+    run.mediumFormatPassiveProbe = !_hasStandardShootingEvidence(run);
+  }
+
+  // Only two medium-format brands: do not assume that read-only card
+  // access is live shooting. Establish a baseline and observe a fresh shot.
+  // Never send a proprietary control opcode, InitiateCapture or MSC command.
+  Future<void> _verifyMediumFormatShot(_TetherRun run) async {
+    final brand = run.family == _TetherFamily.hasselblad
+        ? 'Hasselblad'
+        : 'Phase One';
+    final software = run.family == _TetherFamily.hasselblad
+        ? 'Phocus'
+        : 'Capture One';
+    final stores = run.storageIds.toSet();
+    final clock = Stopwatch()..start();
+    _emit(
+      run,
+      'status',
+      '$brand PTP test: take one new photo with the physical shutter now. Waiting for a new card photo.',
+    );
+    void checkStorage() {
+      if (run.mediumFormatStorageChanged ||
+          stores.length != run.storageIds.length ||
+          !run.storageIds.containsAll(stores)) {
+        throw PlatformException(
+          code: 'CAMERA_STORAGE_CHANGED',
+          message: '$brand storage changed during the physical-shutter test.',
+        );
+      }
+    }
+
+    for (var attempt = 0; attempt < 20; attempt++) {
+      _checkActive(run);
+      if (clock.elapsed >= const Duration(seconds: 20)) break;
+      await _delay(const Duration(milliseconds: 750));
+      _checkActive(run);
+      checkStorage();
+      try {
+        final handles = await _cardHandles(run);
+        checkStorage();
+        for (final handle in handles.difference(run.baselineHandles)) {
+          _checkActive(run);
+          if (run.ignoredHandles.contains(handle)) continue;
+          try {
+            await _discoverCardPhoto(run, handle, requireListedStorage: true);
+          } on PtpTetherCommandException catch (error) {
+            if (!const {0x2009, 0x2019}.contains(error.responseCode)) rethrow;
+          } on PlatformException catch (error) {
+            if (error.code != 'CAMERA_FILE_NOT_READY' &&
+                error.code != 'TETHER_FILE_TOO_LARGE') {
+              rethrow;
+            }
+            if (error.code == 'TETHER_FILE_TOO_LARGE') {
+              run.ignoredHandles.add(handle);
+            }
+          }
+          checkStorage();
+          if (run.pending.isNotEmpty) {
+            run.lastCardScan = _now();
+            _emit(
+              run,
+              'status',
+              '$brand test photo detected. Receiving through read-only PTP.',
+            );
+            return;
+          }
+        }
+      } on PtpTetherCommandException catch (error) {
+        if (error.responseCode != 0x2019) rethrow;
+      }
+    }
+    throw PlatformException(
+      code: 'TETHER_PHYSICAL_SHUTTER_UNVERIFIED',
+      message:
+          'No new $brand photo was detected. AirPix did not change USB mode or camera settings. '
+          'Use $software with the optional medium-format relay for live receiving.',
+    );
   }
 
   Future<void> _prepareFuji(_TetherRun run) async {
@@ -1772,6 +1858,10 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             return;
           }
           if (packet.code == 0x4004 || packet.code == 0x4005) {
+            if (!run.ready && run.mediumFormatPassiveProbe) {
+              run.mediumFormatStorageChanged = true;
+              return;
+            }
             if (run.ready && run.family == _TetherFamily.leica) {
               _reportPollError(
                 run,
@@ -2207,8 +2297,15 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     final metadata = await _photoMetadata(run, handle, busyRetries: 0);
     _checkActive(run);
     final info = metadata.info;
-    if (requireListedStorage && !run.storageIds.contains(info.storage)) {
-      // A temporary object or stale event is not proof of a new card photo.
+    if ((requireListedStorage ||
+            run.family == _TetherFamily.hasselblad ||
+            run.family == _TetherFamily.phaseOne) &&
+        !run.storageIds.contains(info.storage)) {
+      // Do not treat a transient host object as a card capture. Keep the
+      // original on the camera; the next card reconciliation can retry it.
+      if (!requireListedStorage) {
+        run.eventHandles.remove(handle);
+      }
       return;
     }
     if ((run.family == _TetherFamily.panasonic ||

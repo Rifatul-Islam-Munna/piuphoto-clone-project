@@ -110,9 +110,9 @@ internal class UsbPtpTransport private constructor(
             val protocol = StrictCameraPtpInterfaces.vendorProtocol(device.vendorId, device.productId)
             val message = when (protocol) {
                 "hasselblad-x1d-phocus", "hasselblad-phocus" ->
-                    "Hasselblad has no available PTP interface. Its proprietary Phocus USB transport requires a separate compatible driver."
+                    "Hasselblad has no available PTP interface. Use Phocus automatic export with the optional AirPix medium-format relay."
                 "phase-one-iqp" ->
-                    "Phase One has no available PTP interface. IQP needs a separate mobile CameraSDK or verified IQP driver."
+                    "Phase One has no available PTP interface. Use Capture One with the optional AirPix medium-format relay for IQP tethering."
                 "sigma-camera-control" ->
                     "Sigma has no available PTP interface. Select Camera Control USB mode; AirPix does not initialize the body-locking SDK."
                 else -> "The camera has no available PTP command interface in this USB mode. Close other camera apps and select the camera's shooting-capable USB mode."

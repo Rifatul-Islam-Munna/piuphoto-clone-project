@@ -63,13 +63,7 @@ void main() {
     );
   }
 
-  for (final entry in [
-    (0x0a17, 0x00f7),
-    (0x25fb, 0x0179),
-    (0x05ca, 0x0325),
-    (0x2756, 0x0002),
-    (0x22db, 0x000c),
-  ]) {
+  for (final entry in [(0x0a17, 0x00f7), (0x25fb, 0x0179), (0x05ca, 0x0325)]) {
     test('PTP file import alone is insufficient for ${entry.$1}', () async {
       final link = _CameraLink(_Brand.unknown)
         ..vendorIdOverride = entry.$1
@@ -82,6 +76,109 @@ void main() {
       );
       expect(link.calls.map((c) => c.opcode), [0x1001]);
       expect(link.closed, ['import-only']);
+    });
+  }
+
+  for (final entry in [
+    (0x2756, 0x0002, 'Hasselblad X1D', 'SHOT.3FR'),
+    (0x22db, 0x000c, 'Phase One IQ4', 'SHOT.IIQ'),
+    (0x22db, 0x000d, 'Phase One IQ4', 'SHOT.IIQ'),
+  ]) {
+    test(
+      'Medium-format ${entry.$3} proves a new card shot without control commands',
+      () async {
+        final link = _CameraLink(_Brand.unknown)
+          ..vendorIdOverride = entry.$1
+          ..productId = entry.$2
+          ..model = entry.$3;
+        link.addCard(1, const _Photo('OLD.JPG', 24));
+        var prompted = false;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) && !prompted) {
+              prompted = true;
+              link.addCard(2, _Photo(entry.$4, 32));
+            }
+          },
+        );
+        addTearDown(() async {
+          await camera.stop('medium-probe');
+          await link.dispose();
+        });
+        final session = await camera.start('medium-probe');
+        expect(session.baselineCount, 1);
+        expect(session.message, contains('read-only PTP test'));
+        expect(session.physicalShutter, 'unknown');
+        final shot = (await camera.pending('medium-probe')).single;
+        expect(shot.name, entry.$4);
+        await camera.download('medium-probe', shot.id);
+        await camera.acknowledge('medium-probe', [shot.id]);
+        link.addCard(3, const _Photo('NEXT.JPG', 48));
+        expect((await camera.pending('medium-probe')).single.name, 'NEXT.JPG');
+        expect(link.calls.every((c) => c.opcode < 0x2000), isTrue);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test(
+      'Medium-format ${entry.$3} rejects stale photos and virtual previews',
+      () async {
+        final link = _CameraLink(_Brand.unknown)
+          ..vendorIdOverride = entry.$1
+          ..productId = entry.$2
+          ..model = entry.$3;
+        link.addCard(1, const _Photo('OLD.JPG', 24));
+        var attempts = 0;
+        final camera = _transport(
+          link,
+          delay: (duration) async {
+            if (duration == const Duration(milliseconds: 750) &&
+                ++attempts == 1) {
+              link.addCard(
+                2,
+                const _Photo('PREVIEW.JPG', 24, storage: 0x80000001),
+              );
+            }
+          },
+        );
+        addTearDown(link.dispose);
+        await expectLater(
+          camera.start('medium-no-shot'),
+          _error('TETHER_PHYSICAL_SHUTTER_UNVERIFIED'),
+        );
+        expect(attempts, 20);
+        expect(link.closed, ['medium-no-shot']);
+        expect(link.downloads, isEmpty);
+        _expectNoCaptureOrLock(link);
+      },
+    );
+
+    test('Medium-format ${entry.$3} refuses a card replacement', () async {
+      final link = _CameraLink(_Brand.unknown)
+        ..vendorIdOverride = entry.$1
+        ..productId = entry.$2
+        ..model = entry.$3;
+      final camera = _transport(
+        link,
+        delay: (duration) async {
+          if (duration == const Duration(milliseconds: 750)) {
+            link.storages.clear();
+            link.addCard(
+              2,
+              _Photo(entry.$4, 32, storage: 0x20001),
+              storage: 0x20001,
+            );
+          }
+        },
+      );
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('medium-card-change'),
+        _error('CAMERA_STORAGE_CHANGED'),
+      );
+      expect(link.downloads, isEmpty);
+      expect(link.closed, ['medium-card-change']);
     });
   }
 

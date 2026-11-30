@@ -731,9 +731,9 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
         case 0x0A17, 0x25FB, 0x05CA:
           message = "Pentax / Ricoh did not expose USB PTP to iOS. Select PTP on the camera, not MSC."
         case 0x2756:
-          message = "Hasselblad did not expose shooting-capable USB PTP to iOS. Phocus and Mass Storage are not interchangeable with PTP."
+          message = "Hasselblad did not expose USB PTP to iOS. Use Phocus automatic export with the optional AirPix medium-format relay; no Mass Storage."
         case 0x22DB:
-          message = "Phase One did not expose USB PTP to iOS. IQP-only and Mass Storage modes are not supported."
+          message = "Phase One did not expose USB PTP to iOS. Use Capture One and the optional AirPix medium-format relay for IQP tethering; no Mass Storage."
         default:
           message = "OM SYSTEM did not expose USB PTP to iOS. Select RAW/Control and card recording, unlock the iPhone, then reconnect."
         }
