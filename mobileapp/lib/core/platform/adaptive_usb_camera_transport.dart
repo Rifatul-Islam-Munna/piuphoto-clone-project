@@ -41,6 +41,26 @@ class AdaptiveUsbCameraTransport implements LiveCameraTransport {
   final Map<String, LiveCameraTransport> _retired = {};
 
   static bool recoverableHandshake(PlatformException error) {
+    final details = error.details;
+    if (details is Map) {
+      final rawVendor = details['vendorId'];
+      final vendor = rawVendor is num ? rawVendor.toInt() : 0;
+      final name = (details['camera'] ?? details['name'] ?? '')
+          .toString()
+          .toLowerCase();
+      // These two adapters are explicitly raw-PTP-only. Do not mask an
+      // unsupported shooting connection by reopening the camera catalog.
+      if (details['strictPtpOnly'] == true ||
+          const {0x04da, 0x07b4, 0x33a2}.contains(vendor) ||
+          (vendor == 0 &&
+              (name.contains('panasonic') ||
+                  name.contains('lumix') ||
+                  name.contains('olympus') ||
+                  name.contains('om system') ||
+                  name.contains('omsystem')))) {
+        return false;
+      }
+    }
     if (error.code == 'PTP_INVALID_RESPONSE') {
       // A malformed reply AFTER vendor setup/download could leave a camera
       // in an unknown state. Recover only from the first, read-only GetDeviceInfo.

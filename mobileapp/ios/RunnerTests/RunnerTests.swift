@@ -115,6 +115,29 @@ class RunnerTests: XCTestCase {
         parameters: params, outgoing: Data([0])))
     }
   }
+  func testPanasonicAndOMStrictPtpGateNeverAcceptsMassStorage() {
+    for vendor in [0x04DA, 0x07B4, 0x33A2] {
+      XCTAssertNotNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: vendor))
+      for transport in ["USB Mass Storage", "MSC", "USB MSC", "PC(Storage)", "Card Reader", "USB Streaming", "Storage Only", "Wi-Fi", "Bluetooth", "TCP/IP"] {
+        XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+          transport: transport, hasOpenSession: true, acceptsPTP: true))
+      }
+      for transport in ["USB", "PTP", "USB / MTP"] {
+        XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+          transport: transport, hasOpenSession: true, acceptsPTP: true))
+        XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+          transport: transport, hasOpenSession: true, acceptsPTP: false))
+        XCTAssertFalse(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: vendor,
+          transport: transport, hasOpenSession: false, acceptsPTP: true))
+      }
+    }
+    for other in [0x04A9, 0x04B0, 0x054C, 0x04CB] {
+      XCTAssertNil(WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: other))
+      XCTAssertTrue(WiredCameraLiveTransportPolicy.permitsStrictPtp(vendorID: other,
+        transport: nil, hasOpenSession: false, acceptsPTP: false))
+    }
+  }
+
   func testLiveUsbModePreflightRejectsOnlyExplicitImportModes() {
     for transport in ["USB Mass Storage", "MassStorage(MSC)", "PC(Storage)",
                       "Card Reader", "USB Streaming", "exFAT"] {

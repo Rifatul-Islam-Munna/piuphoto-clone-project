@@ -213,7 +213,21 @@ internal class SimpleUsbCameraReceiver(private val activity: MainActivity) : Eve
                 result.error("LIVE_CAMERA_BUSY", "A USB session is already active or closing.", null)
                 return
             }
-            val cameras = manager.deviceList.values.filter(::isCamera)
+            val attached = manager.deviceList.values.toList()
+            val blockedStorage = attached.filter { device ->
+                StrictCameraPtpInterfaces.storageOnly(device.vendorId, device.deviceClass,
+                    (0 until device.interfaceCount).map { device.getInterface(it).interfaceClass })
+            }
+            val cameras = attached.filter(::isCamera).filterNot { it in blockedStorage }
+            if (cameras.isEmpty() && blockedStorage.size == 1) {
+                val device = blockedStorage.single()
+                result.error("CAMERA_STORAGE_ONLY",
+                    "Select PC(Tether) or RAW/Control on the camera. AirPix only receives through PTP.",
+                    mapOf("vendorId" to device.vendorId, "productId" to device.productId,
+                        "camera" to (device.productName ?: "USB camera"), "transport" to "USB Mass Storage",
+                        "strictPtpOnly" to true))
+                return
+            }
             if (cameras.size != 1) {
                 result.error(if (cameras.isEmpty()) "NO_CAMERA_CONNECTED" else "MULTIPLE_CAMERAS",
                     "Connect one camera in USB tether / PC Remote mode using a data cable.", null)

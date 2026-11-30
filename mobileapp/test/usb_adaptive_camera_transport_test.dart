@@ -180,6 +180,40 @@ void main() {
     },
   );
 
+  test('LUMIX and OM PTP failures never reopen the photo catalog', () async {
+    for (final vendor in [0x04da, 0x07b4, 0x33a2]) {
+      for (final code in [
+        'PTP_INVALID_RESPONSE',
+        'PTP_PASSTHROUGH_UNAVAILABLE',
+        'TETHER_CAMERA_UNSUPPORTED',
+      ]) {
+        final original = PlatformException(
+          code: code,
+          details: {'vendorId': vendor, 'operation': '0x1001'},
+        );
+        final primary = _ReaderFake(startFailure: original);
+        final catalog = _ReaderFake();
+        final adaptive = AdaptiveUsbCameraTransport(
+          tether: primary,
+          catalog: catalog,
+        );
+        await expectLater(adaptive.start('strict'), throwsA(same(original)));
+        expect(catalog.starts, 0);
+        await primary.events.close();
+        await catalog.events.close();
+      }
+    }
+    expect(
+      AdaptiveUsbCameraTransport.recoverableHandshake(
+        PlatformException(
+          code: 'PTP_PASSTHROUGH_UNAVAILABLE',
+          details: const {'strictPtpOnly': true},
+        ),
+      ),
+      isFalse,
+    );
+  });
+
   test(
     'malformed reply after initial PTP handshake never changes readers',
     () async {

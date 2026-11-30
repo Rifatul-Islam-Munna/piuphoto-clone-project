@@ -403,6 +403,16 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
             if (error.details is Map) ...error.details as Map,
             'camera': run.info?.model ?? connection.name,
             'vendorId': connection.vendorId,
+            if (run.family == _TetherFamily.panasonic ||
+                run.family == _TetherFamily.olympus ||
+                const {
+                  0x04da,
+                  0x07b4,
+                  0x33a2,
+                }.contains(connection.vendorId)) ...{
+              'strictPtpOnly': true,
+              'productId': connection.productId,
+            },
             if (run.sonyDiagnostics != null) ...run.sonyDiagnostics!.toMap(),
             if (run.family == _TetherFamily.sony &&
                 error.details is Map &&
@@ -521,7 +531,9 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
         run.info!.vendorExtensionId == 28;
     _requireOperations(run, [
       if (!incompleteDeviceInfo) 0x9404,
-      0x940a,
+      // The capture-target read itself is proof of support. Known Panasonic
+      // tether firmware can omit vendor commands from GetDeviceInfo.
+      if (connection.vendorId != 0x04da) 0x940a,
       0x1004,
       0x1007,
       0x1008,
@@ -533,7 +545,18 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   }
 
   Future<void> _verifyPanasonicRecording(_TetherRun run) async {
-    final reply = await _command(run, 0x940a, params: [0x08000090]);
+    final PtpTetherResponse reply;
+    try {
+      reply = await _command(run, 0x940a, params: [0x08000090]);
+    } on PtpTetherCommandException catch (error) {
+      if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
+      throw PlatformException(
+        code: run.ready ? 'TETHER_MODE_CHANGED' : 'TETHER_MODE_UNSUPPORTED',
+        message:
+            'LUMIX does not expose its PTP capture target. Select PC(Tether) '
+            'and SD or SD + PC recording. AirPix will not switch USB modes.',
+      );
+    }
     final target = PtpTetherCodec.decodePanasonicCaptureTarget(reply.data);
     if (target != 0 && target != 2) {
       throw PlatformException(
@@ -549,8 +572,27 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   }
 
   Future<int> _olympusValue(_TetherRun run, int property) async {
-    final reply = await _command(run, 0x1015, params: [property]);
-    return PtpTetherCodec.decodeValue(4, reply.data) as int;
+    // The standard descriptor contains the same current UInt16 value. Some
+    // OM-D implementations expose the descriptor but reject GetPropValue.
+    if (run.operations.contains(0x1015)) {
+      try {
+        final reply = await _command(run, 0x1015, params: [property]);
+        if (reply.data.length != 2) {
+          throw const FormatException('Invalid OM property value length');
+        }
+        return PtpTetherCodec.decodeValue(4, reply.data) as int;
+      } on PtpTetherCommandException catch (error) {
+        if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
+      }
+    }
+    final reply = await _command(run, 0x1014, params: [property]);
+    final descriptor = PtpTetherCodec.decodeProperty(reply.data);
+    if (descriptor.code != property ||
+        descriptor.type != 4 ||
+        descriptor.intValue == null) {
+      throw const FormatException('Invalid OM property descriptor');
+    }
+    return descriptor.intValue!;
   }
 
   // The OM-D upstream driver reads D052 through its property descriptor.
@@ -605,27 +647,41 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
   }
 
   Future<void> _prepareOlympus(_TetherRun run) async {
-    // 0x9486 identifies the OM-D PTP dialect, not the older XML/PictBridge
-    // control protocol. Advertised properties alone are insufficient.
-    _requireOperations(run, [
-      0x9486,
-      0x1014,
-      0x1015,
-      0x1004,
-      0x1007,
-      0x1008,
-      0x1009,
-    ]);
-    if (!run.info!.properties.containsAll([0xd052, 0xd0dc])) {
+    // libgphoto2 documents heavy/light property polling and the OM-D
+    // capture opcode. Use them only as dialect evidence, never as writes or
+    // shutter commands. The raw descriptors are the authoritative proof.
+    _requireOperations(run, [0x1014, 0x1004, 0x1007, 0x1008, 0x1009]);
+    final knownVendor = const {
+      0x07b4,
+      0x33a2,
+    }.contains(run.connection!.vendorId);
+    final dialect =
+        run.operations.contains(0x9486) ||
+        (knownVendor &&
+            (run.operations.contains(0x948a) ||
+                run.operations.contains(0x9481)));
+    if (!dialect ||
+        (!knownVendor && !run.info!.properties.containsAll([0xd052, 0xd0dc]))) {
       throw PlatformException(
         code: 'TETHER_MODE_UNSUPPORTED',
         message:
-            'OM SYSTEM / Olympus must expose its OM-D control and '
-            'card-recording properties. Select RAW/Control and reconnect.',
+            'OM SYSTEM / Olympus must expose its OM-D PTP control '
+            'protocol. Select RAW/Control and reconnect.',
       );
     }
-    final control = await _olympusControlDescriptor(run);
-    final original = await _olympusValue(run, 0xd052);
+    final PtpProperty control;
+    final int original;
+    try {
+      control = await _olympusControlDescriptor(run);
+      original = await _olympusValue(run, 0xd052);
+    } on PtpTetherCommandException catch (error) {
+      if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
+      throw PlatformException(
+        code: 'TETHER_MODE_UNSUPPORTED',
+        message:
+            'OM camera does not expose the required PTP control descriptor.',
+      );
+    }
     if (original != control.intValue || !const [1, 2].contains(original)) {
       throw const FormatException('OM connection-mode readback disagrees');
     }
@@ -678,7 +734,17 @@ class PtpTetherCameraTransport implements LiveCameraTransport {
     _TetherRun run, {
     bool verifyControl = true,
   }) async {
-    final target = await _olympusValue(run, 0xd0dc);
+    final int target;
+    try {
+      target = await _olympusValue(run, 0xd0dc);
+    } on PtpTetherCommandException catch (error) {
+      if (!const {0x2005, 0x200a}.contains(error.responseCode)) rethrow;
+      throw PlatformException(
+        code: run.ready ? 'TETHER_MODE_CHANGED' : 'TETHER_MODE_UNSUPPORTED',
+        message:
+            'OM camera does not expose its card-recording target over PTP.',
+      );
+    }
     final control = verifyControl
         ? (await _olympusControlDescriptor(run)).intValue
         : 1;

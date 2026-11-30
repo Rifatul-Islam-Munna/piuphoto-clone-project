@@ -1711,6 +1711,46 @@ void main() {
       },
     );
 
+    test(
+      'LUMIX verifies an unadvertised target read without any setter',
+      () async {
+        final link = _CameraLink(_Brand.panasonic)
+          ..hiddenOperations.add(0x940a);
+        final camera = _transport(link);
+        addTearDown(() async {
+          await camera.stop('hidden-lumix');
+          await link.dispose();
+        });
+        await camera.start('hidden-lumix');
+        link.addCard(43, const _Photo('NEW.RW2', 24));
+        final shot = (await camera.pending('hidden-lumix')).single;
+        expect(shot.name, 'NEW.RW2');
+        await camera.download('hidden-lumix', shot.id);
+        expect(link.downloads.single.handle, 43);
+        expect(
+          link.calls.where((c) => c.opcode == 0x9404 || c.opcode == 0x940b),
+          isEmpty,
+        );
+      },
+    );
+
+    test('LUMIX rejects an unadvertised and unsupported target read', () async {
+      final link = _CameraLink(_Brand.panasonic)
+        ..hiddenOperations.add(0x940a)
+        ..panasonicTargetRejection = 0x2005;
+      final camera = _transport(link);
+      addTearDown(link.dispose);
+      await expectLater(
+        camera.start('no-lumix-target'),
+        _error('TETHER_MODE_UNSUPPORTED'),
+      );
+      expect(link.closed, ['no-lumix-target']);
+      expect(
+        link.calls.where((c) => c.opcode == 0x9404 || c.opcode == 0x940b),
+        isEmpty,
+      );
+    });
+
     test('LUMIX malformed target data closes without guessing', () async {
       final link = _CameraLink(_Brand.panasonic)..panasonicTargetReply = [0, 0];
       final camera = _transport(link);
@@ -1874,13 +1914,62 @@ void main() {
       expect(link.olympusControl, 2);
     });
 
+    for (final rejectValues in [false, true]) {
+      test(
+        'OM accepts alternate PTP dialect and directly verifies omitted properties: $rejectValues',
+        () async {
+          final link = _CameraLink(_Brand.olympus)
+            ..olympusAlternateDialect = true
+            ..olympusAdvertiseProperties = false
+            ..olympusRejectPropertyValues = rejectValues;
+          if (!rejectValues) link.hiddenOperations.add(0x1015);
+          final camera = _transport(link);
+          addTearDown(() async {
+            await camera.stop('om-probe');
+            await link.dispose();
+          });
+          await camera.start('om-probe');
+          expect(link.olympusControl, 1);
+          link.addCard(44, const _Photo('NEW.ORF', 24));
+          final shot = (await camera.pending('om-probe')).single;
+          expect(shot.name, 'NEW.ORF');
+          await camera.download('om-probe', shot.id);
+          await camera.acknowledge('om-probe', [shot.id]);
+          await camera.stop('om-probe');
+          expect(link.olympusControl, 2);
+          expect(
+            link.calls.where((c) => c.opcode == 0x9481 || c.opcode == 0x948a),
+            isEmpty,
+          );
+        },
+      );
+    }
+
+    test(
+      'OM rejects a host-only target even with descriptor fallback',
+      () async {
+        final link = _CameraLink(_Brand.olympus)
+          ..olympusRejectPropertyValues = true
+          ..olympusTarget = 1;
+        final camera = _transport(link);
+        addTearDown(link.dispose);
+        await expectLater(
+          camera.start('om-unsafe-descriptor'),
+          _error('TETHER_CAMERA_SETTING_REQUIRED'),
+        );
+        expect(link.calls.where((c) => c.opcode == 0x1016), isEmpty);
+      },
+    );
+
     test(
       'OM refuses read-only or non-reversible control descriptors',
       () async {
         for (final link in [
           _CameraLink(_Brand.olympus)..olympusWritable = false,
           _CameraLink(_Brand.olympus)..olympusChoices = [1],
-          _CameraLink(_Brand.olympus)..olympusAdvertiseProperties = false,
+          _CameraLink(_Brand.olympus)
+            ..olympusAdvertiseProperties = false
+            ..olympusMissingDescriptor = true,
         ]) {
           final camera = _transport(link);
           await expectLater(
@@ -2974,6 +3063,7 @@ class _CameraLink implements PtpTetherLink {
   final metadataGates = <int, Completer<void>>{};
   void Function(int handle)? onMetadataRequest;
   final unavailableOperations = <int>{};
+  final hiddenOperations = <int>{};
   final storages = <int, List<int>>{1: []};
   final objects = <int, _Photo>{};
   final canonObjectEvents = <Uint8List>[];
@@ -2997,6 +3087,7 @@ class _CameraLink implements PtpTetherLink {
   final fujiStoreRejections = <int, int>{};
   int panasonicTarget = 0;
   List<int>? panasonicTargetReply;
+  int? panasonicTargetRejection;
   int olympusControl = 2;
   int olympusTransitionReads = 0;
   int olympusTransitionRemaining = 0;
@@ -3006,6 +3097,9 @@ class _CameraLink implements PtpTetherLink {
   int olympusTarget = 2;
   bool olympusWritable = true;
   bool olympusAdvertiseProperties = true;
+  bool olympusMissingDescriptor = false;
+  bool olympusRejectPropertyValues = false;
+  bool olympusAlternateDialect = false;
   bool olympusAcceptStart = true;
   bool olympusAcceptRestore = true;
   List<int> olympusChoices = [1, 2];
@@ -3029,7 +3123,12 @@ class _CameraLink implements PtpTetherLink {
     if (brand == _Brand.sony) ...{0x9201, 0x9202, 0x9205, 0x9209},
     if (brand == _Brand.fuji) ...{0x1015, 0x1016},
     if (brand == _Brand.panasonic) ...{0x9404, 0x940a},
-    if (brand == _Brand.olympus) ...{0x9486, 0x1014, 0x1015, 0x1016},
+    if (brand == _Brand.olympus) ...{
+      if (olympusAlternateDialect) 0x948a else 0x9486,
+      0x1014,
+      0x1015,
+      0x1016,
+    },
   }.difference(unavailableOperations);
 
   void addCard(int handle, _Photo photo, {int storage = 1}) {
@@ -3220,13 +3319,29 @@ class _CameraLink implements PtpTetherLink {
       case 0x940a:
         expect(brand, _Brand.panasonic);
         expect(params, [0x08000090]);
+        if (panasonicTargetRejection != null) {
+          return PtpTetherResponse(responseCode: panasonicTargetRejection!);
+        }
         return _ok(
           panasonicTargetReply ??
               [..._u32(0x08000091), ..._u32(2), ..._u16(panasonicTarget)],
         );
       case 0x1014:
         expect(brand, _Brand.olympus);
-        expect(params, [0xd052]);
+        expect([0xd052, 0xd0dc], contains(params.single));
+        if (olympusMissingDescriptor) {
+          return PtpTetherResponse(responseCode: 0x200a);
+        }
+        if (params.single == 0xd0dc) {
+          return _ok([
+            ..._u16(0xd0dc),
+            ..._u16(4),
+            0,
+            ..._u16(2),
+            ..._u16(olympusTarget),
+            0,
+          ]);
+        }
         if (olympusPendingControl != null) {
           if (olympusTransitionRemaining > 0) {
             olympusTransitionRemaining--;
@@ -3269,6 +3384,9 @@ class _CameraLink implements PtpTetherLink {
       case 0x1015:
         if (brand == _Brand.olympus) {
           expect([0xd052, 0xd0dc], contains(params.single));
+          if (olympusRejectPropertyValues) {
+            return PtpTetherResponse(responseCode: 0x200a);
+          }
           return _ok(
             _u16(params.single == 0xd052 ? olympusControl : olympusTarget),
           );
@@ -3359,7 +3477,7 @@ class _CameraLink implements PtpTetherLink {
     ..._u16(100),
     0,
     ..._u16(0),
-    ..._array16(operations.toList()),
+    ..._array16(operations.difference(hiddenOperations).toList()),
     ..._array16([
       if (brand != _Brand.fuji || advertiseFujiEvents)
         if (brand == _Brand.fuji) 0xc004 else 0x4002,

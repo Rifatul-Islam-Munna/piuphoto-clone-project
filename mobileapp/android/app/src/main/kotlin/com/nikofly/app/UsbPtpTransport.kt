@@ -14,6 +14,29 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 
+/** Do not claim ambiguous vendor interfaces alongside MSC for these adapters. */
+internal object StrictCameraPtpInterfaces {
+    fun applies(vendorId: Int): Boolean =
+        vendorId == 0x04da || vendorId == 0x07b4 || vendorId == 0x33a2
+
+    fun storageOnly(vendorId: Int, deviceClass: Int, interfaceClasses: List<Int>): Boolean =
+        applies(vendorId) &&
+            (deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
+                UsbConstants.USB_CLASS_MASS_STORAGE in interfaceClasses) &&
+            UsbConstants.USB_CLASS_STILL_IMAGE !in interfaceClasses
+
+    fun allows(vendorId: Int, deviceClass: Int, interfaceClasses: List<Int>,
+        candidateClass: Int): Boolean {
+        if (candidateClass == UsbConstants.USB_CLASS_STILL_IMAGE) return true
+        if (candidateClass != UsbConstants.USB_CLASS_VENDOR_SPEC) return false
+        if (!applies(vendorId)) return true
+        // A vendor bulk endpoint on an MSC composite device is not evidence
+        // of PTP. A real still-image interface can still be used independently.
+        return deviceClass != UsbConstants.USB_CLASS_MASS_STORAGE &&
+            UsbConstants.USB_CLASS_MASS_STORAGE !in interfaceClasses
+    }
+}
+
 /** A single raw PTP owner. Never hand this connection to Android's MtpDevice. */
 internal class UsbPtpTransport private constructor(
     private val connection: UsbDeviceConnection,
@@ -24,10 +47,15 @@ internal class UsbPtpTransport private constructor(
 ) : PtpBulkIo {
     companion object {
         fun claim(manager: UsbManager, device: UsbDevice): UsbPtpTransport {
-            val interfaces = (0 until device.interfaceCount).map { device.getInterface(it) }
-                .filter { it.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE ||
-                    it.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC }
-                .sortedBy { if (it.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE) 0 else 1 }
+            val available = (0 until device.interfaceCount).map { device.getInterface(it) }
+            val classes = available.map { it.interfaceClass }
+            if (StrictCameraPtpInterfaces.storageOnly(device.vendorId, device.deviceClass, classes)) {
+                throw PtpWireException("CAMERA_STORAGE_ONLY",
+                    "The camera exposes USB Mass Storage, not tethered PTP. Select PC(Tether) or RAW/Control and reconnect.", false)
+            }
+            val interfaces = available.filter {
+                StrictCameraPtpInterfaces.allows(device.vendorId, device.deviceClass, classes, it.interfaceClass)
+            }.sortedBy { if (it.interfaceClass == UsbConstants.USB_CLASS_STILL_IMAGE) 0 else 1 }
             for (candidate in interfaces) {
                 val endpoints = (0 until candidate.endpointCount).map { candidate.getEndpoint(it) }
                 val input = endpoints.firstOrNull {

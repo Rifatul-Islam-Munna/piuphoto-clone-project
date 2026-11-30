@@ -7,6 +7,22 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class PtpShootingSafetyTest {
+    @Test fun panasonicAndOMNeverClaimStorageOrAmbiguousVendorInterfaces() {
+        for (vendor in listOf(0x04da, 0x07b4, 0x33a2)) {
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 8, listOf(8, 255)))
+            assertTrue(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(8, 255)))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8, 255), 255))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8), 8))
+            assertFalse(StrictCameraPtpInterfaces.storageOnly(vendor, 0, listOf(8, 6, 255)))
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8, 6, 255), 6))
+            assertFalse(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(8, 6, 255), 255))
+            assertTrue(StrictCameraPtpInterfaces.allows(vendor, 0, listOf(255), 255))
+        }
+        for (other in listOf(0x04a9, 0x04b0, 0x054c, 0x04cb)) {
+            assertFalse(StrictCameraPtpInterfaces.storageOnly(other, 0, listOf(8, 255)))
+            assertTrue(StrictCameraPtpInterfaces.allows(other, 0, listOf(8, 255), 255))
+        }
+    }
     @Test fun fujiOnlyRestoresBodyPriority() {
         assertTrue(PtpShootingSafety.isAllowed(0x1016, 0x04cb, listOf(0xd207L), byteArrayOf(1, 0)))
         assertFalse(PtpShootingSafety.isAllowed(0x1016, 0x04cb, listOf(0xd207L), byteArrayOf(2, 0)))

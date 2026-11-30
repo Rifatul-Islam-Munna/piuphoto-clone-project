@@ -464,6 +464,32 @@ final class PtpTetherStagingStore {
 /// storage/streaming connection. Plain USB, PTP, MTP or File Transfer labels
 /// are NOT sufficient to decide whether the physical shutter works.
 enum WiredCameraLiveTransportPolicy {
+  // This policy is deliberately restricted to the two new tether adapters.
+  // A PTP-capable USB device may report "MTP"; that label alone is not MSC.
+  static func strictPtpBrand(vendorID: Int) -> String? {
+    switch vendorID {
+    case 0x04DA: return "Panasonic / LUMIX"
+    case 0x07B4, 0x33A2: return "Olympus / OM SYSTEM"
+    default: return nil
+    }
+  }
+
+  static func isStrictPtpImportOnly(_ transport: String?) -> Bool {
+    if isKnownImportOnly(transport) { return true }
+    let label = (transport ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
+    return ["msc", "usbmsc", "usbstorage", "storage", "storageonly"].contains(label)
+  }
+
+  static func permitsStrictPtp(vendorID: Int, transport: String?,
+    hasOpenSession: Bool, acceptsPTP: Bool) -> Bool {
+    guard strictPtpBrand(vendorID: vendorID) != nil else { return true }
+    let label = (transport ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
+    let nonUSB = ["network", "wifi", "wireless", "tcp", "bluetooth"].contains {
+      label.contains($0)
+    }
+    return hasOpenSession && acceptsPTP && !nonUSB && !isStrictPtpImportOnly(transport)
+  }
+
   static func isKnownImportOnly(_ transport: String?) -> Bool {
     guard let transport else { return false }
     let label = transport.lowercased().filter { $0.isLetter || $0.isNumber }
@@ -759,6 +785,22 @@ final class PtpTetherTransport {
     guard !closed, active == nil, !commands.isEmpty else { return }
     let command = commands.removeFirst()
     active = command
+    // LiveTether uses ImageCaptureCore's USB PTP capability as the native
+    // transport gate. Never send a Panasonic/OM command into a storage
+    // interface or after ImageCaptureCore has withdrawn PTP access.
+    guard WiredCameraLiveTransportPolicy.permitsStrictPtp(
+      vendorID: Int(camera.usbVendorID), transport: camera.transportType,
+      hasOpenSession: camera.hasOpenSession,
+      acceptsPTP: camera.capabilities.contains(
+        ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue)
+    ) else {
+      failTransaction(command, PtpTetherFailure(
+        code: "PTP_PASSTHROUGH_UNAVAILABLE",
+        message: "The camera no longer exposes an open USB PTP session. Reconnect in shooting mode; AirPix will not use Mass Storage.",
+        diagnostics: ["operation": String(format: "0x%04X", command.opcode)]
+      ))
+      return
+    }
     let packet: Data
     do {
       packet = try PtpTetherCodec.command(opcode: command.opcode, parameters: command.parameters)

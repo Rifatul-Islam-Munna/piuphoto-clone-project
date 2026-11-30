@@ -69,6 +69,7 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
   private var ready = false
   private var stopping = false
   private var deadline: DispatchWorkItem?
+  private var strictPtpCapabilityProbe: DispatchWorkItem?
   private var scanTimer: Timer?
   private var seen: Set<String> = []
   private var pending: [String: ICCameraFile] = [:]
@@ -221,7 +222,14 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
     deadline?.cancel()
     let work = DispatchWorkItem { [weak self] in
       guard let self = self, self.sessionId == token, !self.ready else { return }
-      self.abort("CAMERA_NOT_READY", message)
+      if self.tetherMode, let device = self.camera,
+         WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: Int(device.usbVendorID)) != nil,
+         device.hasOpenSession,
+         !device.capabilities.contains(ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue) {
+        self.abort("PTP_PASSTHROUGH_UNAVAILABLE", message)
+      } else {
+        self.abort("CAMERA_NOT_READY", message)
+      }
     }
     deadline = work
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
@@ -253,6 +261,10 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
           ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue)
       ]
       waitingStart?(FlutterError(code: code, message: message, details: details))
+    } else if tetherMode, let device = detected ?? camera,
+              WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: Int(device.usbVendorID)) != nil {
+      waitingStart?(FlutterError(code: code, message: message,
+        details: strictPtpDiagnostics(device)))
     } else {
       waitingStart?(failure(code, message))
     }
@@ -443,6 +455,8 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
     waitingStart = nil
     deadline?.cancel()
     deadline = nil
+    strictPtpCapabilityProbe?.cancel()
+    strictPtpCapabilityProbe = nil
     scanTimer?.invalidate()
     scanTimer = nil
     for callback in downloading.values {
@@ -503,18 +517,60 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
     stopping = false
   }
 
+  private func strictPtpDiagnostics(_ device: ICCameraDevice) -> [String: Any] {
+    [
+      "camera": device.name ?? "USB camera",
+      "vendorId": Int(device.usbVendorID),
+      "productId": Int(device.usbProductID),
+      "transport": device.transportType ?? "",
+      "hasOpenSession": device.hasOpenSession,
+      "ptpAvailable": device.capabilities.contains(
+        ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue),
+      "strictPtpOnly": true
+    ]
+  }
+
   private func ptpError(_ error: PtpTetherFailure) -> FlutterError {
-    FlutterError(code: error.code, message: error.message, details: error.diagnostics)
+    if tetherMode, let device = camera,
+       WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: Int(device.usbVendorID)) != nil {
+      var details = strictPtpDiagnostics(device)
+      for (key, value) in error.diagnostics { details[key] = value }
+      return FlutterError(code: error.code, message: error.message, details: details)
+    }
+    return FlutterError(code: error.code, message: error.message, details: error.diagnostics)
+  }
+
+  private func waitForStrictPtpCapability(_ device: ICCameraDevice) {
+    guard let id = sessionId, strictPtpCapabilityProbe == nil else { return }
+    // Some cameras expose PTP after the open-session callback without
+    // immediately notifying the delegate. Recheck the same open owner only;
+    // do not reopen the device, start a catalog session, or change USB modes.
+    let work = DispatchWorkItem { [weak self, weak device] in
+      guard let self, let device, self.sessionId == id,
+            self.camera === device, self.tetherMode, !self.stopping, !self.ready else { return }
+      self.strictPtpCapabilityProbe = nil
+      self.completeTetherOpen(device)
+    }
+    strictPtpCapabilityProbe = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
   }
 
   private func completeTetherOpen(_ device: ICCameraDevice) {
     guard tetherMode, camera === device, device.hasOpenSession,
           !stopping, !ready else { return }
+    let strict = WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: Int(device.usbVendorID)) != nil
+    if strict && WiredCameraLiveTransportPolicy.isStrictPtpImportOnly(device.transportType) {
+      abort("CAMERA_STORAGE_ONLY", "This camera is in USB storage mode. Select USB tether/RAW Control PTP and reconnect.")
+      return
+    }
     guard device.capabilities.contains(ICDeviceCapability.cameraDeviceCanAcceptPTPCommands.rawValue) else {
       // Capabilities can arrive after didOpenSession. The startup deadline
       // remains armed until capability/catalog callbacks confirm readiness.
+      if strict { waitForStrictPtpCapability(device) }
       return
     }
+    strictPtpCapabilityProbe?.cancel()
+    strictPtpCapabilityProbe = nil
     guard let id = sessionId else { return }
     tether = PtpTetherTransport(sessionID: id, camera: device, staging: tetherStaging) { [weak self] error in
       guard let self, self.sessionId == id, !self.stopping else { return }
@@ -629,7 +685,9 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
     let transport = (found.transportType ?? "").lowercased()
     if transport.contains("network") || transport.contains("wifi") ||
        transport.contains("wireless") || transport.contains("tcp") { return }
-    if WiredCameraLiveTransportPolicy.isKnownImportOnly(found.transportType) {
+    let strict = tetherMode && WiredCameraLiveTransportPolicy.strictPtpBrand(vendorID: Int(found.usbVendorID)) != nil
+    if WiredCameraLiveTransportPolicy.isKnownImportOnly(found.transportType) ||
+       (strict && WiredCameraLiveTransportPolicy.isStrictPtpImportOnly(found.transportType)) {
       abort("CAMERA_STORAGE_ONLY", "Camera is exposing only USB storage. Disconnect and choose a shooting-compatible USB mode.", detected: found)
       return
     }
@@ -650,12 +708,23 @@ final class SimpleUsbCameraReceiver: NSObject, FlutterStreamHandler, ICDeviceBro
       }
     }
     if let id = sessionId {
-      let message = tetherMode && found.usbVendorID == 0x04CB
-        ? "Fujifilm did not expose USB PTP to iOS. Select USB TETHER SHOOTING AUTO/FIXED (USB transport), unlock the iPhone and reconnect."
-        : "Camera did not expose the required USB protocol. Check its tether / PC Remote mode and iPhone camera permissions."
+      let message: String
+      if strict {
+        message = found.usbVendorID == 0x04DA
+          ? "LUMIX did not expose USB PTP to iOS. Select PC(Tether) and card recording, unlock the iPhone, then reconnect."
+          : "OM SYSTEM did not expose USB PTP to iOS. Select RAW/Control and card recording, unlock the iPhone, then reconnect."
+      } else {
+        message = tetherMode && found.usbVendorID == 0x04CB
+          ? "Fujifilm did not expose USB PTP to iOS. Select USB TETHER SHOOTING AUTO/FIXED (USB transport), unlock the iPhone and reconnect."
+          : "Camera did not expose the required USB protocol. Check its tether / PC Remote mode and iPhone camera permissions."
+      }
       scheduleTimeout(for: id, seconds: 30, message: message)
     }
-    emit("status", message: "Found \(found.name ?? "USB camera"). Opening photo access.")
+    if strict {
+      emit("status", message: "Found \(found.name ?? "USB camera"). Opening USB PTP control.")
+    } else {
+      emit("status", message: "Found \(found.name ?? "USB camera"). Opening photo access.")
+    }
     found.requestOpenSession()
   }
 
