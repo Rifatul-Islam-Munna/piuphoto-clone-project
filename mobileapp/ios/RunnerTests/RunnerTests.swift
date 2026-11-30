@@ -293,6 +293,89 @@ class RunnerTests: XCTestCase {
     XCTAssertThrowsError(try PtpTetherCodec.decodeCallback(first: image, second: Data(), maximumData: 16))
   }
 
+  func testVendorSafetyDenyListsAreScopedToCanonNikonSonyAndFuji() {
+    let cases: [(Int, [UInt16])] = [
+      (0x04A9, [
+        0x910B, 0x910C, 0x910E, 0x910F, 0x9110, 0x9118, 0x9119,
+        0x911B, 0x911C, 0x911D, 0x911E, 0x911F, 0x9121, 0x9122,
+        0x9124, 0x9125, 0x9126, 0x9128, 0x9129, 0x9130, 0x9131,
+        0x9133, 0x9134, 0x9137, 0x9151, 0x9201, 0x9202, 0x9402
+      ]),
+      (0x04B0, [
+        0x9007, 0x9008, 0x9009, 0x9010, 0x90C0, 0x90C1, 0x90C3,
+        0x90C6, 0x90C9, 0x90CB, 0x90CD, 0x90CE, 0x9201, 0x9202,
+        0x9204, 0x9205, 0x9206, 0x9207, 0x920A, 0x920B, 0x920C,
+        0x9402, 0x9403, 0x9404, 0x9405, 0x9406, 0x940C, 0x9417,
+        0x941A, 0x941B, 0x941D, 0x941E, 0x941F, 0x9420, 0x9422,
+        0x9424, 0x9425, 0x9426, 0x9433, 0x9435, 0x9436
+      ]),
+      (0x054C, [0x9205, 0x9207, 0x9212, 0x96F2, 0x96F5, 0x96F8, 0x96FA]),
+      (0x04CB, [0x9020, 0x9021, 0x9026, 0x9027, 0x902C, 0x902D, 0x902E,
+                0x9030, 0x9040, 0x9041, 0x9042]),
+      (0x1003, [0x9016, 0x9017, 0x9018, 0x9019, 0x901B, 0x901C, 0x901D,
+                0x9024, 0x9028, 0x902A, 0x9032, 0x9034])
+    ]
+    for (vendor, opcodes) in cases {
+      for opcode in opcodes {
+        XCTAssertTrue(PtpShootingSafety.isBlocked(opcode, vendorID: vendor),
+          "VID \(String(vendor, radix: 16)) opcode \(String(opcode, radix: 16))")
+        XCTAssertFalse(PtpShootingSafety.isAllowed(opcode, vendorID: vendor))
+      }
+    }
+    XCTAssertTrue(PtpShootingSafety.isBlocked(0x9206, vendorID: 0x04B0))
+    XCTAssertFalse(PtpShootingSafety.isBlocked(0x9206, vendorID: 0x054C))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9206, vendorID: 0x054C))
+    XCTAssertTrue(PtpShootingSafety.isBlocked(0x9110, vendorID: 0x04A9))
+    XCTAssertFalse(PtpShootingSafety.isBlocked(0x9110, vendorID: 0x04DA))
+
+    XCTAssertTrue(PtpShootingSafety.isAllowed(0x90C2, vendorID: 0x04B0, parameters: [0]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x90C2, vendorID: 0x04B0, parameters: [1]))
+    XCTAssertTrue(PtpShootingSafety.isAllowed(0x9201, vendorID: 0x054C, parameters: [1, 0, 0]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9201, vendorID: 0x04B0))
+    XCTAssertTrue(PtpShootingSafety.isAllowed(0x9202, vendorID: 0x054C, parameters: [0xC8]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9202, vendorID: 0x04B0))
+    XCTAssertTrue(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04CB,
+      parameters: [0xD207], outgoing: Data([1, 0])))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x1016, vendorID: 0x04CB,
+      parameters: [0xD208], outgoing: Data([1, 0])))
+  }
+
+  func testExistingCanonAndNikonTetherCommandsRemainApproved() {
+    for (opcode, parameters) in [
+      (UInt16(0x9114), [UInt32(1)]),
+      (UInt16(0x9114), [UInt32(0)]),
+      (UInt16(0x9115), [UInt32(1)]),
+      (UInt16(0x9115), [UInt32(0)]),
+      (UInt16(0x9116), []),
+      (UInt16(0x9127), [UInt32(0xD11C)]),
+      (UInt16(0x9117), [UInt32(42)]),
+      (UInt16(0x9107), [])
+    ] {
+      XCTAssertTrue(PtpShootingSafety.isAllowed(opcode, vendorID: 0x04A9,
+        parameters: parameters), "Canon opcode 0x\(String(opcode, radix: 16))")
+    }
+    for (opcode, parameters) in [
+      (UInt16(0x90C2), [UInt32(0)]),
+      (UInt16(0x90C7), []),
+      (UInt16(0x941C), [])
+    ] {
+      XCTAssertTrue(PtpShootingSafety.isAllowed(opcode, vendorID: 0x04B0,
+        parameters: parameters), "Nikon opcode 0x\(String(opcode, radix: 16))")
+    }
+
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9114, vendorID: 0x04A9, parameters: [2]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9116, vendorID: 0x04A9, parameters: [1]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9127, vendorID: 0x04A9, parameters: [0xD11D]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9117, vendorID: 0x04A9, parameters: [0]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9110, vendorID: 0x04A9))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x90C2, vendorID: 0x04B0, parameters: [1]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x90C1, vendorID: 0x04B0))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9207, vendorID: 0x04B0))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9417, vendorID: 0x04B0))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x90C2, vendorID: 0x04A9, parameters: [0]))
+    XCTAssertFalse(PtpShootingSafety.isAllowed(0x9114, vendorID: 0x04B0, parameters: [1]))
+  }
+
   func testPassivePtpAllowsReadingButBlocksRemoteShutterAndUiLock() {
     let allowed: [UInt16] = [
       0x1001, 0x1004, 0x1007, 0x1008, 0x1009, 0x101B,
@@ -303,9 +386,9 @@ class RunnerTests: XCTestCase {
     }
 
     let blocked: [UInt16] = [
-      0x100B, 0x100E, 0x100F, 0x1010, 0x910F,
-      0x911B, 0x9128, 0x9129, 0x9151, 0x9207,
-      0x1016, 0x9110, 0x9205, 0x9206
+      0x100B, 0x100E, 0x100F, 0x1010, 0x100C, 0x100D,
+      0x1011, 0x1012, 0x1013, 0x1016, 0x1017, 0x1018,
+      0x1019, 0x101A, 0x101C
     ]
     for opcode in blocked {
       XCTAssertFalse(PtpShootingSafety.isAllowed(opcode),

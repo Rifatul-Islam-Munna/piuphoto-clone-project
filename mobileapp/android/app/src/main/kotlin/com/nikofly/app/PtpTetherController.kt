@@ -23,9 +23,43 @@ internal object PtpShootingSafety {
     private val blocked = setOf(
         0x100b, 0x100c, 0x100d, 0x100e, 0x100f, 0x1010,
         0x1011, 0x1012, 0x1013, 0x1017, 0x1018, 0x1019, 0x101a, 0x101c,
-        0x910f, 0x911b, 0x9128, 0x9129, 0x9151, 0x9207,
-        0x1016, 0x9110, 0x9205, 0x9206, // Camera property writes
+        0x1016, // Standard property writes (including shooting settings)
     )
+
+    // Vendor opcode numbers overlap: Nikon 0x9207 is capture-to-media,
+    // Sony 0x9207 is ControlDevice; Canon 0x9110 is a property write while
+    // Panasonic 0x9110 is object info. Sony 0x9206 is read-only, Nikon
+    // 0x9206 is AFDriveCancel. Keep blocks scoped by USB VID (libgphoto2 ptp.h).
+    // Keys are UsbDevice.vendorId values, not PTP DeviceInfo VendorExtensionID
+    // values (Canon 0x0B, Nikon 0x0A).
+    private val vendorBlocked = mapOf(
+        0x04a9 to setOf(
+            0x910b, 0x910c, 0x910e, 0x910f, 0x9110, 0x9118, 0x9119,
+            0x911b, 0x911c, 0x911d, 0x911e, 0x911f, 0x9121, 0x9122,
+            0x9124, 0x9125, 0x9126, 0x9128, 0x9129, 0x9130, 0x9131,
+            0x9133, 0x9134, 0x9137, 0x9151, 0x9201, 0x9202, 0x9402,
+        ),
+        0x04b0 to setOf(
+            0x9007, 0x9008, 0x9009, 0x9010,
+            0x90c0, 0x90c1, 0x90c3, 0x90c6, 0x90c9, 0x90cb, 0x90cd, 0x90ce,
+            0x9201, 0x9202, 0x9204, 0x9205, 0x9206, 0x9207, 0x920a, 0x920b, 0x920c,
+            0x9402, 0x9403, 0x9404, 0x9405, 0x9406, 0x940c,
+            0x9417, 0x941a, 0x941b, 0x941d, 0x941e, 0x941f, 0x9420, 0x9422,
+            0x9424, 0x9425, 0x9426, 0x9433, 0x9435, 0x9436,
+        ),
+        0x054c to setOf(0x9205, 0x9207, 0x9212, 0x96f2, 0x96f5, 0x96f8, 0x96fa),
+        0x04cb to setOf(
+            0x9020, 0x9021, 0x9026, 0x9027, 0x902c, 0x902d, 0x902e,
+            0x9030, 0x9040, 0x9041, 0x9042,
+        ),
+        0x1003 to setOf(
+            0x9016, 0x9017, 0x9018, 0x9019, 0x901b, 0x901c, 0x901d,
+            0x9024, 0x9028, 0x902a, 0x9032, 0x9034,
+        ),
+    )
+
+    fun isBlocked(opcode: Int, vendorId: Int = 0): Boolean =
+        opcode in blocked || opcode in vendorBlocked[vendorId].orEmpty()
 
     private val readOperations = setOf(
         0x1001, 0x1004, 0x1005, 0x1007, 0x1008, 0x1009, 0x100a,
@@ -49,7 +83,8 @@ internal object PtpShootingSafety {
                 (outgoing.contentEquals(byteArrayOf(1, 0)) ||
                  outgoing.contentEquals(byteArrayOf(2, 0)))
         }
-        if (opcode in blocked || (outgoing != null && outgoing.isNotEmpty())) return false
+        if (isBlocked(opcode, vendorId) ||
+            (outgoing != null && outgoing.isNotEmpty())) return false
         if (opcode in readOperations) return true
         // Default-deny vendor commands; USB identity and exact negotiation values
         // must match. Never allow host priority, capture or live-view as a fallback.
@@ -62,6 +97,7 @@ internal object PtpShootingSafety {
                 0x9107 -> true // Native download validates partial-read ranges.
                 else -> false
             }
+            // Nikon ChangeCameraMode(0) restores camera/body mode; 1 is PC control.
             0x04b0 -> (opcode == 0x90c2 && parameters == listOf(0L)) ||
                 (opcode in setOf(0x90c7, 0x941c) && parameters.isEmpty())
             0x054c -> (opcode == 0x9201 &&

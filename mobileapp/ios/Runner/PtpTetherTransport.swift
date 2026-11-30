@@ -532,14 +532,47 @@ enum PtpShootingSafety {
     0x1010, // PTP ResetDevice
     0x100C, 0x100D, 0x1011, 0x1012, 0x1013,
     0x1017, 0x1018, 0x1019, 0x101A, 0x101C,
-    0x910F, // Canon EOS RemoteRelease
-    0x911B, // Canon EOS UILock
-    0x9128, // Canon EOS RemoteReleaseOn
-    0x9129, // Canon EOS RemoteReleaseOff
-    0x9151, // Canon EOS InitiateViewfinder
-    0x9207, // Sony remote shutter / camera buttons
-    0x1016, 0x9110, 0x9205, 0x9206, // Camera property writes
+    0x1016, // Standard property writes (including shooting settings)
   ]
+
+  /// PTP vendor opcode numbers are reused across brands. Nikon 0x9207 is
+  /// capture-to-media while Sony 0x9207 is ControlDevice. Canon 0x9110 is a
+  /// property write while Panasonic 0x9110 is object info. Sony 0x9206 is a
+  /// read-only descriptor query; Nikon 0x9206 is AFDriveCancel. Keep blocks
+  /// scoped to the USB VID. Definitions: libgphoto2/camlibs/ptp2/ptp.h.
+  /// Keys are ICCameraDevice.usbVendorID values, not PTP DeviceInfo
+  /// VendorExtensionID values (Canon 0x0B, Nikon 0x0A).
+  private static let vendorBlocked: [Int: Set<UInt16>] = [
+    0x04A9: [
+      0x910B, 0x910C, 0x910E, 0x910F, 0x9110, 0x9118, 0x9119,
+      0x911B, 0x911C, 0x911D, 0x911E, 0x911F, 0x9121, 0x9122,
+      0x9124, 0x9125, 0x9126, 0x9128, 0x9129, 0x9130, 0x9131,
+      0x9133, 0x9134, 0x9137, 0x9151, 0x9201, 0x9202, 0x9402
+    ],
+    0x04B0: [
+      0x9007, 0x9008, 0x9009, 0x9010,
+      0x90C0, 0x90C1, 0x90C3, 0x90C6, 0x90C9, 0x90CB, 0x90CD, 0x90CE,
+      0x9201, 0x9202, 0x9204, 0x9205, 0x9206, 0x9207, 0x920A, 0x920B, 0x920C,
+      0x9402, 0x9403, 0x9404, 0x9405, 0x9406, 0x940C,
+      0x9417, 0x941A, 0x941B, 0x941D, 0x941E, 0x941F, 0x9420, 0x9422,
+      0x9424, 0x9425, 0x9426, 0x9433, 0x9435, 0x9436
+    ],
+    0x054C: [
+      0x9205, 0x9207, 0x9212, 0x96F2, 0x96F5, 0x96F8, 0x96FA
+    ],
+    0x04CB: [
+      0x9020, 0x9021, 0x9026, 0x9027, 0x902C, 0x902D, 0x902E,
+      0x9030, 0x9040, 0x9041, 0x9042
+    ],
+    0x1003: [
+      0x9016, 0x9017, 0x9018, 0x9019, 0x901B, 0x901C, 0x901D,
+      0x9024, 0x9028, 0x902A, 0x9032, 0x9034
+    ]
+  ]
+
+  static func isBlocked(_ opcode: UInt16, vendorID: Int = 0) -> Bool {
+    blocked.contains(opcode) || (vendorBlocked[vendorID]?.contains(opcode) ?? false)
+  }
 
   private static let readOperations: Set<UInt16> = [
     0x1001, 0x1004, 0x1005, 0x1007, 0x1008, 0x1009, 0x100A,
@@ -565,7 +598,7 @@ enum PtpShootingSafety {
       // Only begin/restore the OM connection; no shooting-setting writes.
       return outgoing == Data([1, 0]) || outgoing == Data([2, 0])
     }
-    if blocked.contains(opcode) { return false }
+    if isBlocked(opcode, vendorID: vendorID) { return false }
     if let outgoing = outgoing, !outgoing.isEmpty { return false }
     if readOperations.contains(opcode) { return true }
     // Only the receiver's exact vendor negotiation/read operations are allowed.
@@ -582,6 +615,8 @@ enum PtpShootingSafety {
       default: return false
       }
     case 0x04B0:
+      // libgphoto2 ChangeCameraMode(0) restores camera/body mode.
+      // Value 1 enables PC control and is deliberately not permitted.
       return (opcode == 0x90C2 && parameters == [0]) ||
         ((opcode == 0x90C7 || opcode == 0x941C) && parameters.isEmpty)
     case 0x054C:
