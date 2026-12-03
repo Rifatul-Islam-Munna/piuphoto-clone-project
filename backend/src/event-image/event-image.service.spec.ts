@@ -53,11 +53,12 @@ describe('EventImageService FAL webhook', () => {
     const faceVectorService = { vectorsFromUrl: jest.fn().mockResolvedValue([]) };
     const qdrantFaceService = { upsertFaces: jest.fn().mockResolvedValue(undefined) };
 
+    const albumModel = { findById: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue({ eventId }) }) }) };
     const output = { save: jest.fn().mockResolvedValue('https://r2.example.com/enhanced.png') };
     const service = new EventImageService(
       eventImageModel as never,
       {} as never,
-      {} as never,
+      albumModel as never,
       {} as never,
       userModel as never,
       {} as never,
@@ -78,6 +79,7 @@ describe('EventImageService FAL webhook', () => {
     return {
       service,
       eventImageModel,
+      albumModel,
       userModel,
       falEnhancementJobModel,
       output,
@@ -148,6 +150,17 @@ describe('EventImageService FAL webhook', () => {
         $set: { status: FalEnhancementJobStatus.COMPLETED },
       }),
     );
+  });
+
+  it('ignores a late enhancement callback for a deleted set', async () => {
+    const { service, eventImageModel, albumModel, falEnhancementJobModel, output } = makeService();
+    albumModel.findById.mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(null) }) });
+    falEnhancementJobModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue({
+      _id: new Types.ObjectId(), eventId, albumId, status: FalEnhancementJobStatus.PENDING,
+    }) });
+    await expect(service.handleFalWebhook('puiphoto', successfulWebhook)).resolves.toEqual({ received: true, ignored: true });
+    expect(eventImageModel.create).not.toHaveBeenCalled();
+    expect(output.save).not.toHaveBeenCalled();
   });
 
   it('refunds credits once when FAL reports an error', async () => {
@@ -318,6 +331,7 @@ describe('EventImageService upload idempotency', () => {
       }),
     };
     const members = { assertCanUpload: jest.fn().mockResolvedValue(undefined) };
+    const albumModel = { findById: jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue({ eventId }) }) }) };
     const output = { save: jest.fn().mockResolvedValue('https://r2.example.com/enhanced.png') };
     const service = new EventImageService(
       eventImageModel as never, eventModel as never, {} as never, {} as never,

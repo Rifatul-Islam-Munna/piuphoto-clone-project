@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobileapp/core/theme/app_theme.dart';
 import 'package:mobileapp/models/album_model.dart';
+import 'package:mobileapp/pages/upload/upload_set_picker.dart';
 
 /// Presentation only. The original UploadPage owns all camera connections,
 /// permissions, file picking, transfer queue, and automatic session navigation.
@@ -21,6 +22,10 @@ class CameraUploadSheetView extends StatefulWidget {
     required this.onClearSelected,
     required this.onUploadSelected,
     required this.onChangeAlbum,
+    this.onCreateSet,
+    this.onRenameSet,
+    this.onDeleteSet,
+    this.canManageSets = true,
     required this.onRetryQueue,
     required this.onFreeSpace,
     required this.eventTitle,
@@ -49,6 +54,10 @@ class CameraUploadSheetView extends StatefulWidget {
   final VoidCallback onClearSelected;
   final VoidCallback onUploadSelected;
   final ValueChanged<String?> onChangeAlbum;
+  final VoidCallback? onCreateSet;
+  final ValueChanged<AlbumModel>? onRenameSet;
+  final ValueChanged<AlbumModel>? onDeleteSet;
+  final bool canManageSets;
   final VoidCallback onRetryQueue;
   final VoidCallback onFreeSpace;
 
@@ -146,39 +155,16 @@ class _CameraUploadSheetViewState extends State<CameraUploadSheetView> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (widget.albums.isNotEmpty) ...[
+                if (widget.albums.isNotEmpty || widget.onCreateSet != null) ...[
                   const SizedBox(height: 10),
-                  DropdownButtonFormField<String?>(
-                    key: ValueKey('sheet-album-${widget.selectedAlbumId}'),
-                    initialValue: widget.selectedAlbumId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Upload to album',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
-                      ),
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('No album'),
-                      ),
-                      ...widget.albums.map(
-                        (album) => DropdownMenuItem<String?>(
-                          value: album.id,
-                          child: Text(
-                            album.title,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                    ],
-                    onChanged: busy || widget.receiving
-                        ? null
-                        : widget.onChangeAlbum,
+                  UploadSetPicker(
+                    albums: widget.albums,
+                    selectedAlbumId: widget.selectedAlbumId,
+                    enabled: !busy && !widget.receiving && widget.canManageSets,
+                    onChanged: widget.onChangeAlbum,
+                    onCreate: widget.onCreateSet,
+                    onRename: widget.onRenameSet,
+                    onDelete: widget.onDeleteSet,
                   ),
                 ],
                 const SizedBox(height: 12),

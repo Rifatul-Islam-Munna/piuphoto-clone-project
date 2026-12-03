@@ -2327,9 +2327,9 @@ class _EventAlbumsSectionState extends State<_EventAlbumsSection> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Album'),
+        title: const Text('Delete set'),
         content: Text(
-          'Delete "${album.title}"? Images will stay in event gallery.',
+          'Delete "${album.title}" and all its photos and videos? This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -2348,10 +2348,10 @@ class _EventAlbumsSectionState extends State<_EventAlbumsSection> {
 
     try {
       await DioHelper.delete('/album/delete?id=${album.id}');
-      AppToast.success('Album deleted');
+      AppToast.success('Set and photos deleted');
       _loadAlbums();
     } catch (_) {
-      AppToast.error('Failed to delete album');
+      AppToast.error('Failed to delete set');
     }
   }
 
@@ -2363,7 +2363,7 @@ class _EventAlbumsSectionState extends State<_EventAlbumsSection> {
         Row(
           children: [
             Text(
-              'Albums',
+              'Photo sets',
               style: Theme.of(
                 context,
               ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
@@ -2383,8 +2383,8 @@ class _EventAlbumsSectionState extends State<_EventAlbumsSection> {
           Card(
             child: ListTile(
               leading: const Icon(Icons.photo_album_outlined),
-              title: const Text('No albums yet'),
-              subtitle: const Text('Create albums inside this event.'),
+              title: const Text('No sets yet'),
+              subtitle: const Text('Create photo sets inside this collection.'),
               trailing: const Icon(Icons.add),
               onTap: _openCreateAlbum,
             ),
@@ -2406,7 +2406,7 @@ class _EventAlbumsSectionState extends State<_EventAlbumsSection> {
                   spacing: 4,
                   children: [
                     IconButton(
-                      tooltip: 'Delete album',
+                      tooltip: 'Delete set',
                       icon: const Icon(Icons.delete_outline, color: Colors.red),
                       onPressed: () => _deleteAlbum(album),
                     ),
@@ -2449,7 +2449,7 @@ class _CreateAlbumSheetState extends State<_CreateAlbumSheet> {
     if (title.isEmpty) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Album title is required')));
+      ).showSnackBar(const SnackBar(content: Text('Set name is required')));
       return;
     }
 
@@ -2469,7 +2469,7 @@ class _CreateAlbumSheetState extends State<_CreateAlbumSheet> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('Failed to create album')));
+        ).showSnackBar(const SnackBar(content: Text('Failed to create set')));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -2490,7 +2490,7 @@ class _CreateAlbumSheetState extends State<_CreateAlbumSheet> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Create Album',
+              'Create set',
               style: Theme.of(
                 context,
               ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
@@ -2499,7 +2499,7 @@ class _CreateAlbumSheetState extends State<_CreateAlbumSheet> {
             TextField(
               controller: _titleController,
               decoration: const InputDecoration(
-                labelText: 'Album title',
+                labelText: 'Set name',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -2517,7 +2517,7 @@ class _CreateAlbumSheetState extends State<_CreateAlbumSheet> {
               width: double.infinity,
               child: FilledButton(
                 onPressed: _saving ? null : _create,
-                child: Text(_saving ? 'Creating...' : 'Create Album'),
+                child: Text(_saving ? 'Creating...' : 'Create set'),
               ),
             ),
           ],

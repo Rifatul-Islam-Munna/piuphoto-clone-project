@@ -1741,7 +1741,7 @@ export default function EventLiveGallery() {
             <div className="mb-3 flex items-center gap-2">
               <Folder className="h-4 w-4 text-primary" />
               <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-                Albums
+                Photo sets
               </h2>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1757,7 +1757,7 @@ export default function EventLiveGallery() {
                     </div>
                     <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform duration-300 group-hover:translate-x-0.5" />
                   </div>
-                  <p className="mt-3 font-semibold">{album.title || "Album"}</p>
+                  <p className="mt-3 font-semibold">{album.title || "Set"}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {album.imagesCount || 0} photos
                   </p>

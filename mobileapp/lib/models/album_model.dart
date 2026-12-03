@@ -5,6 +5,7 @@ class AlbumModel {
     this.description,
     this.eventId,
     this.imagesCount = 0,
+    this.deleting = false,
     this.aiGalleryMode,
   });
 
@@ -13,6 +14,7 @@ class AlbumModel {
   final String? description;
   final String? eventId;
   final int imagesCount;
+  final bool deleting;
   final String? aiGalleryMode;
 
   factory AlbumModel.fromJson(Map<String, dynamic> json) {
@@ -22,6 +24,7 @@ class AlbumModel {
       title: json['title']?.toString() ?? 'Untitled album',
       description: json['description']?.toString(),
       aiGalleryMode: json['aiGalleryMode']?.toString(),
+      deleting: json['deleting'] == true,
       imagesCount: int.tryParse(json['imagesCount']?.toString() ?? '') ?? 0,
       eventId: event is Map
           ? (event['_id'] ?? event['id'])?.toString()

@@ -1242,9 +1242,9 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete album?'),
+        title: const Text('Delete set?'),
         content: Text(
-          'Delete "$_albumTitle"? Its photos will remain in the event gallery.',
+          'Delete "$_albumTitle" and all its photos and videos? This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -1254,7 +1254,7 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text(
-              'Delete album',
+              'Delete set',
               style: TextStyle(color: AppColors.destructive),
             ),
           ),
@@ -1265,10 +1265,10 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
     try {
       await DioHelper.delete('/album/delete', queryParameters: {'id': albumId});
       if (!mounted) return;
-      AppToast.success('Album deleted');
+      AppToast.success('Set and photos deleted');
       Navigator.of(context).pop();
     } catch (_) {
-      AppToast.error('Could not delete album');
+      AppToast.error('Could not delete set');
     }
   }
 
@@ -1363,7 +1363,7 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
                   color: AppColors.destructive,
                 ),
                 title: const Text(
-                  'Delete album',
+                  'Delete set',
                   style: TextStyle(color: AppColors.destructive),
                 ),
                 onTap: () {
@@ -1831,13 +1831,64 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
     );
   }
 
+  Widget _buildCollectionSets() {
+    if (widget.albumId != null || _albums.isEmpty)
+      return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Photo sets',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final album in _albums)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.folder_outlined, size: 18),
+                      label: Text('${album.title} (${album.imagesCount})'),
+                      onPressed: album.deleting
+                          ? null
+                          : () async {
+                              await Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                  builder: (_) => AlbumManagementPage(
+                                    eventId: widget.eventId,
+                                    eventTitle: widget.eventTitle,
+                                    albumId: album.id,
+                                    albumTitle: album.title,
+                                    canManage: widget.canManage,
+                                  ),
+                                ),
+                              );
+                              if (!mounted) return;
+                              await _loadAlbums();
+                              await _load();
+                            },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         centerTitle: true,
-        title: const Text(
-          'Album Management',
+        title: Text(
+          widget.albumId == null ? 'Collection' : 'Photo set',
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
         ),
         leading: IconButton(
@@ -1866,6 +1917,7 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
       body: Column(
         children: [
           _buildAlbumHeader(),
+          _buildCollectionSets(),
           const Divider(height: 1),
           _buildMediaTabs(),
           const Divider(height: 1),

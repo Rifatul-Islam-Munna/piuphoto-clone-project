@@ -477,6 +477,30 @@ export class EventMemberService {
     return event;
   }
 
+  // Creating a new set is allowed for active photographers, including those
+  // assigned to particular sets. The new set is added to their own assignment.
+  async assertCanCreateSet(eventId: string, userId?: string, globalRole?: string) {
+    const event = await this.eventOrThrow(eventId);
+    if (!userId || !Types.ObjectId.isValid(userId)) throw new ForbiddenException('Set creation denied');
+    if (globalRole === UserType.ADMIN || String(event.userId) === userId) return event;
+    const member = await this.memberModel.exists({
+      eventId: this.toObjectId(eventId), userId: this.toObjectId(userId),
+      status: EventMemberStatus.ACTIVE,
+      role: { $in: [EventMemberRole.EVENT_PLANNER, EventMemberRole.PHOTOGRAPHER, EventMemberRole.ASSISTANT_PHOTOGRAPHER] },
+    });
+    if (member) return event;
+    return this.assertCanUpload(eventId, userId, globalRole);
+  }
+
+  async assignCreatedSet(eventId: string, userId: string, albumId: string) {
+    await this.memberModel.updateMany({
+      eventId: this.toObjectId(eventId), userId: this.toObjectId(userId),
+      status: EventMemberStatus.ACTIVE,
+      role: { $in: [EventMemberRole.PHOTOGRAPHER, EventMemberRole.ASSISTANT_PHOTOGRAPHER] },
+      'assignedAlbumIds.0': { $exists: true },
+    }, { $addToSet: { assignedAlbumIds: this.toObjectId(albumId) } });
+  }
+
   async assertCanManage(eventId: string, userId?: string, globalRole?: string) {
     const event = await this.eventOrThrow(eventId);
     if (globalRole === UserType.ADMIN || String(event.userId) === userId)

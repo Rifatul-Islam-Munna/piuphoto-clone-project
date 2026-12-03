@@ -42,10 +42,20 @@ export class RetouchWorkflowService {
     this.subject(eventId).next({ type, data, at: new Date().toISOString() });
   }
 
+  async removeSetJobs(eventId: string, albumId: string, imageIds: string[]) {
+    const filter = { eventId: this.oid(eventId), albumId: this.oid(albumId) };
+    const jobs = await this.jobs.find(filter).select('_id eventImageId').lean();
+    const ids = [...new Set([...imageIds, ...jobs.map(job => String(job.eventImageId))])].map(id => this.oid(id));
+    await this.versionsModel.deleteMany({ eventId: this.oid(eventId), eventImageId: { $in: ids } });
+    await this.jobs.deleteMany(filter);
+    this.emit(eventId, 'retouch.set.deleted', { albumId });
+  }
+
   async registerIncoming(image: EventImageDocument | Record<string, any>) {
     if (!image?._id || !image?.eventId || image.mediaType === 'video' || image.isEnhanced === true) return null;
     const eventId = String(image.eventId);
     const eventImageId = String(image._id);
+    if (!(await this.images.exists({ _id: this.oid(eventImageId) }))) return null;
     const job = await this.jobs.findOneAndUpdate(
       { eventImageId: this.oid(eventImageId) },
       { $setOnInsert: {
@@ -62,6 +72,11 @@ export class RetouchWorkflowService {
       { $setOnInsert: { eventId: this.oid(eventId), eventImageId: this.oid(eventImageId), version: 1, type: 'original', imageUrl: image.imageUrl, createdBy: image.userTakenBy } },
       { upsert: true },
     );
+    if (!(await this.images.exists({ _id: this.oid(eventImageId) }))) {
+      await this.jobs.deleteOne({ eventImageId: this.oid(eventImageId) });
+      await this.versionsModel.deleteMany({ eventImageId: this.oid(eventImageId) });
+      return null;
+    }
     this.emit(eventId, 'retouch.incoming', job);
     return job;
   }
@@ -188,6 +203,11 @@ export class RetouchWorkflowService {
       ...(dto.deviceId ? { desktopDeviceId: dto.deviceId, desktopLastSeenAt: now } : {}),
       ...(autoApprove ? { reviewedAt: now, reviewedBy: userId ? this.oid(userId) : undefined } : {}),
     } }, { new: true }).lean();
+    if (!data || !(await this.images.exists({ _id: job.eventImageId }))) {
+      await this.images.deleteOne({ _id: output._id });
+      await this.versionsModel.deleteMany({ eventImageId: job.eventImageId, version });
+      throw new HttpException('The original photo or set has been deleted', 409);
+    }
     if (autoApprove && settings?.autoPublishApproved !== false) await this.publishApproved(String(job._id));
     this.emit(eventId, 'retouch.version', data);
     void this.webhooks.publish(eventId, 'retouch.ready', { jobId: String(job._id), outputEventImageId: String(output._id), status: data?.status });

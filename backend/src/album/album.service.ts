@@ -1,7 +1,7 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { UserType } from '../user/entities/user.entity';
+import { EventImageService } from '../event-image/event-image.service';
 import { Event, EventDocument } from '../event/entities/event.entity';
 import { EventMemberService } from '../event-member/event-member.service';
 import { GalleryAccessService } from '../gallery-access/gallery-access.service';
@@ -25,6 +25,7 @@ export class AlbumService {
     private eventImageModel: Model<EventImageDocument>,
     private readonly eventMemberService: EventMemberService,
     private readonly galleryAccessService: GalleryAccessService,
+    private readonly eventImageService: EventImageService,
   ) {}
 
   private toObjectId(id: string) {
@@ -36,9 +37,12 @@ export class AlbumService {
   }
 
   async create(dto: CreateAlbumDto, userId?: string, role?: string) {
-    const event = await this.getOwnedEvent(dto.eventId, userId, role);
+    const event = await this.eventMemberService.assertCanCreateSet(dto.eventId, userId, role);
+    if (typeof dto.title !== 'string' || !dto.title.trim()) throw new HttpException('Set name is required', 400);
+    const hasSettings = Object.entries(dto).some(([key, value]) => value !== undefined && !['eventId', 'title', 'description'].includes(key));
+    if (hasSettings) await this.getOwnedEvent(dto.eventId, userId, role);
     const album = await this.albumModel.create({
-      title: dto.title,
+      title: dto.title.trim(),
       description: dto.description,
       autoEnhanceImages: dto.autoEnhanceImages,
       aiPreset: dto.aiPreset,
@@ -49,7 +53,8 @@ export class AlbumService {
       userId: this.toObjectId(String(event.userId)),
     });
 
-    return { message: 'Album created successfully', data: album };
+    if (userId) await this.eventMemberService.assignCreatedSet(dto.eventId, userId, String(album._id));
+    return { message: 'Set created successfully', data: album };
   }
 
   async findAll(query: AlbumFilterDto, userId?: string, role?: string) {
@@ -98,7 +103,7 @@ export class AlbumService {
     );
 
     const data = await this.albumModel
-      .find({ eventId: this.toObjectId(eventId) })
+      .find({ eventId: this.toObjectId(eventId), deleting: { $ne: true } })
       .populate('eventId', 'title description image')
       .sort({ createdAt: -1 })
       .lean();
@@ -146,12 +151,21 @@ export class AlbumService {
       throw new HttpException('Album not found', 404);
     }
 
-    await this.getOwnedEvent(String(album.eventId), userId, role);
+    // Set names/descriptions can be edited by authorized photographers.
+    // AI, privacy and other album settings remain owner/planner controlled.
+    const fields = Object.entries(dto).filter(([, value]) => value !== undefined).map(([key]) => key);
+    if (fields.some(key => !['title', 'description'].includes(key))) {
+      await this.getOwnedEvent(String(album.eventId), userId, role);
+    } else {
+      await this.eventMemberService.assertCanUpload(String(album.eventId), userId, role, id);
+    }
+    if (dto.title !== undefined && !dto.title.trim()) throw new HttpException('Set name is required', 400);
     const updated = await this.albumModel
-      .findByIdAndUpdate(id, { $set: dto }, { new: true, runValidators: true })
+      .findOneAndUpdate({ _id: id, deleting: { $ne: true } }, { $set: dto }, { new: true, runValidators: true })
       .lean();
 
-    return { message: 'Album updated successfully', data: updated };
+    if (!updated) throw new HttpException('Set is being deleted', 409);
+    return { message: 'Set updated successfully', data: updated };
   }
 
   async remove(id: string, userId?: string, role?: string) {
@@ -164,13 +178,13 @@ export class AlbumService {
       throw new HttpException('Album not found', 404);
     }
 
-    await this.getOwnedEvent(String(album.eventId), userId, role);
-    const deleted = await this.albumModel.findByIdAndDelete(id).lean();
-    await this.eventImageModel.updateMany(
-      { albumId: this.toObjectId(id) },
-      { $unset: { albumId: '' } },
-    );
-
-    return { message: 'Album deleted successfully', data: deleted };
+    const eventId = String(album.eventId);
+    await this.eventMemberService.assertCanUpload(eventId, userId, role, id);
+    // Mark first so in-flight registrations cannot target a disappearing set.
+    // If cleanup fails the marker is retained and deletion can be retried.
+    await this.albumModel.updateOne({ _id: id, eventId: album.eventId }, { $set: { deleting: true } });
+    const deletedImageCount = await this.eventImageService.removeAlbumPhotos(eventId, id);
+    const deleted = await this.albumModel.findOneAndDelete({ _id: id, eventId: album.eventId }).lean();
+    return { message: 'Set and its photos deleted successfully', data: deleted, deletedImageCount };
   }
 }

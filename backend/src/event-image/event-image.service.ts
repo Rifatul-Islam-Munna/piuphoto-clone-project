@@ -533,6 +533,7 @@ export class EventImageService {
   ): Promise<
     EventImageDocument | { requestId: string; status: string } | null
   > {
+    if (albumId) await this.assertAlbumBelongsToEvent(albumId, eventId);
     const meta = await this.getOwnerPlanMeta(ownerId);
     const customPrompt = prompt?.trim();
     const effective = settings ?? await this.resolveEnhancementSettings(
@@ -580,6 +581,7 @@ export class EventImageService {
 
       const outputUrl = await this.enhanceImage(imageUrl, finalPrompt);
       const enhancedUrl = await this.enhancementOutput.save(imageUrl, outputUrl, sourceEventImageId, undefined, photoFinishing);
+      if (albumId) await this.assertAlbumBelongsToEvent(albumId, eventId);
       const enhancedImage = await this.eventImageModel.create({
         eventId: this.toObjectId(eventId),
         imageUrl: enhancedUrl,
@@ -591,6 +593,10 @@ export class EventImageService {
           : undefined,
         isPublished,
       });
+      if (albumId) {
+        try { await this.assertAlbumBelongsToEvent(albumId, eventId); }
+        catch (error) { await this.eventImageModel.deleteOne({ _id: enhancedImage._id }); throw error; }
+      }
       await this.markEnhancement(sourceEventImageId, 'completed');
       return enhancedImage;
     } catch (error) {
@@ -690,6 +696,10 @@ export class EventImageService {
       return { received: true, ignored: true };
     }
 
+    if (job.albumId) {
+      try { await this.assertAlbumBelongsToEvent(String(job.albumId), String(job.eventId)); }
+      catch { return { received: true, ignored: true }; }
+    }
     if (job.status === FalEnhancementJobStatus.COMPLETED || job.status === FalEnhancementJobStatus.FAILED) {
       return { received: true, duplicate: true };
     }
@@ -753,6 +763,7 @@ export class EventImageService {
           ? SOURCE_COLOR_REJECTION_MESSAGE : 'AI returned no usable enhanced photo' });
       }
       try {
+        if (job.albumId) await this.assertAlbumBelongsToEvent(String(job.albumId), String(job.eventId));
         eventImage = await this.eventImageModel.create({
           eventId: job.eventId,
           imageUrl: storedUrl,
@@ -767,6 +778,10 @@ export class EventImageService {
         if ((error as { code?: number }).code !== 11000) throw error;
         eventImage = await this.eventImageModel.findOne({ falRequestId: webhook.request_id });
         if (!eventImage) throw error;
+      }
+      if (job.albumId) {
+        try { await this.assertAlbumBelongsToEvent(String(job.albumId), String(job.eventId)); }
+        catch { await this.eventImageModel.deleteOne({ _id: eventImage._id }); return { received: true, ignored: true }; }
       }
       this.queuePhotoAutomation(eventImage);
       this.emitGallery(String(job.eventId), {
@@ -806,11 +821,11 @@ export class EventImageService {
 
     const album = await this.albumModel
       .findById(albumId)
-      .select('eventId albumId')
+      .select('eventId deleting')
       .lean();
 
-    if (!album) {
-      throw new HttpException('Album not found', 400);
+    if (!album || album.deleting) {
+      throw new HttpException('Set not found or is being deleted', 400);
     }
 
     if (String(album.eventId) !== eventId) {
@@ -960,6 +975,10 @@ export class EventImageService {
       }
       throw error;
     }
+    if (createEventImageDto.albumId) {
+      try { await this.assertAlbumBelongsToEvent(createEventImageDto.albumId, createEventImageDto.eventId); }
+      catch (error) { await this.eventImageModel.deleteOne({ _id: eventImage._id }); throw error; }
+    }
     this.queuePhotoAutomation(eventImage);
     this.emitGallery(createEventImageDto.eventId, {
       type: 'photo.created',
@@ -1039,6 +1058,10 @@ export class EventImageService {
     }));
 
     const eventImages = await this.eventImageModel.insertMany(docs);
+    if (createEventImagesBatchDto.albumId) {
+      try { await this.assertAlbumBelongsToEvent(createEventImagesBatchDto.albumId, createEventImagesBatchDto.eventId); }
+      catch (error) { await this.eventImageModel.deleteMany({ _id: { $in: eventImages.map(image => image._id) } }); throw error; }
+    }
     eventImages.forEach((eventImage) => {
       this.queuePhotoAutomation(eventImage);
       void this.workflowWebhooks.publish(createEventImagesBatchDto.eventId, 'photo.created', {
@@ -1217,6 +1240,12 @@ export class EventImageService {
 
     if (query.albumId && Types.ObjectId.isValid(query.albumId)) {
       filter.albumId = this.toObjectId(query.albumId);
+    }
+
+    if (query.eventId) {
+      const allowed = await this.eventMemberService.allowedAlbumIds(query.eventId, userId, role);
+      if (allowed && query.albumId && !allowed.includes(query.albumId)) throw new HttpException('Set access denied', 403);
+      if (allowed && !query.albumId) filter.albumId = { $in: allowed.map(id => this.toObjectId(id)) };
     }
 
     if (query.isEnhanced !== undefined && query.isEnhanced !== 'all') {
@@ -1432,6 +1461,29 @@ export class EventImageService {
       await this.imagorCache?.scheduleCleanup(existing).catch(error => this.logger.warn('Image cache cleanup enqueue failed', error));
     }
     return { message: 'Event image updated successfully', data: withDelivery(eventImage, true, event.branding) };
+  }
+
+  // A set deletion uses the same cache and transfer-history cleanup as a
+  // single-photo deletion, scoped to this event and set. Never detach photos.
+  async removeAlbumPhotos(eventId: string, albumId: string) {
+    const filter = { eventId: this.toObjectId(eventId), albumId: this.toObjectId(albumId) };
+    const rows = await this.eventImageModel.find(filter).select('_id').lean();
+    // Late enhancement callbacks must not recreate deleted set photos.
+    await this.falEnhancementJobModel.deleteMany(filter);
+    let deleted = 0;
+    for (let i = 0; i < rows.length; i += 12) {
+      const batch = await Promise.all(rows.slice(i, i + 12).map(async row => {
+        const image = await this.eventImageModel.findOneAndDelete({ ...filter, _id: row._id }).lean();
+        if (!image) return 0;
+        await this.transferStatusService.removeForEventImage(eventId, String(image._id));
+        await this.imagorCache?.scheduleCleanup(image).catch(error => this.logger.warn('Image cache cleanup enqueue failed', error));
+        return 1;
+      }));
+      deleted += batch.reduce<number>((count, result) => count + result, 0);
+    }
+    await this.retouchWorkflowService.removeSetJobs(eventId, albumId, rows.map(row => String(row._id)));
+    this.emitGallery(eventId, { type: 'set.deleted', albumId, count: deleted });
+    return deleted;
   }
 
   async remove(id: string, userId?: string, role?: string) {

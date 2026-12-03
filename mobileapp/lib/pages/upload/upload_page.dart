@@ -38,6 +38,7 @@ import 'package:mobileapp/core/upload/camera_staging_cleanup.dart';
 import 'package:mobileapp/core/upload/upload_queue_storage.dart';
 import 'package:mobileapp/core/upload/presigned_upload_service.dart';
 import 'package:mobileapp/models/album_model.dart';
+import 'package:mobileapp/pages/upload/upload_set_picker.dart';
 import 'package:mobileapp/models/event_invitation_model.dart';
 import 'package:mobileapp/core/router/app_router.dart';
 import 'package:mobileapp/pages/upload/camera_transfer_page.dart';
@@ -1285,11 +1286,27 @@ class _UploadPageState extends State<UploadPage> with WidgetsBindingObserver {
     return Map<String, dynamic>.from(row);
   }
 
-  Future<void> _loadAlbumsForEvent(EventSummary event) async {
-    if (_loadedAlbumEventId == event.id) return;
-    _loadedAlbumEventId = event.id;
-    _selectedAlbumId = null;
+  bool _savingUploadSet = false;
 
+  // Set controls are disabled during a camera session or active upload.
+  bool get _canManageUploadSets =>
+      !_savingUploadSet &&
+      _canChangeUploadEvent &&
+      !_otgStarting &&
+      !_usbStartRequested &&
+      !_wirelessScanning &&
+      !_usbPickInProgress &&
+      !_filePickInProgress;
+
+  Future<void> _loadAlbumsForEvent(EventSummary event, {bool force = false, String? selectId}) async {
+    if (!force && _loadedAlbumEventId == event.id) return;
+    final sameEvent = _loadedAlbumEventId == event.id;
+    final requestedAlbumId = selectId ?? (sameEvent ? _selectedAlbumId : widget.initialAlbumId);
+    _loadedAlbumEventId = event.id;
+    if (!sameEvent) {
+      _selectedAlbumId = null;
+      _albums = [];
+    }
     try {
       final response = await DioHelper.get(
         '/album/get-all',
@@ -1299,19 +1316,93 @@ class _UploadPageState extends State<UploadPage> with WidgetsBindingObserver {
       final albums = data
           .map((item) => AlbumModel.fromJson(Map<String, dynamic>.from(item)))
           .toList();
-      if (!mounted) return;
+      if (!mounted || _loadedAlbumEventId != event.id) return;
       _safeSetState(() {
         _albums = albums;
-        final requestedAlbumId = widget.initialAlbumId;
-        _selectedAlbumId =
-            requestedAlbumId != null &&
-                albums.any((album) => album.id == requestedAlbumId)
+        _selectedAlbumId = albums.any((album) => album.id == requestedAlbumId)
             ? requestedAlbumId
             : null;
       });
     } catch (_) {
-      if (!mounted) return;
-      _safeSetState(() => _albums = []);
+      if (!mounted || _loadedAlbumEventId != event.id) return;
+      if (!sameEvent) _safeSetState(() => _albums = []);
+      if (force) AppToast.error('Could not refresh sets. Try again.');
+    }
+  }
+
+  Future<void> _editUploadSet(EventSummary event, [AlbumModel? album]) async {
+    if (!_canManageUploadSets) return;
+    var title = album?.title ?? '';
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(album == null ? 'Create photo set' : 'Rename photo set'),
+          content: TextFormField(
+            initialValue: title,
+            autofocus: true,
+            maxLength: 120,
+            decoration: const InputDecoration(labelText: 'Set name', hintText: 'e.g. Ceremony'),
+            onChanged: (value) => setDialogState(() => title = value),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: title.trim().isEmpty ? null : () => Navigator.pop(dialogContext, title.trim()),
+              child: const Text('Save set'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (name == null || !mounted || !_canManageUploadSets ||
+        ActiveEventStorage.activeEvent.value?.id != event.id) return;
+    _safeSetState(() => _savingUploadSet = true);
+    try {
+      final response = album == null
+          ? await DioHelper.post('/album', data: {'eventId': event.id, 'title': name})
+          : await DioHelper.patch('/album/update', queryParameters: {'id': album.id}, data: {'title': name});
+      final raw = response.data is Map ? response.data['data'] : null;
+      final id = raw is Map ? (raw['_id'] ?? raw['id'])?.toString() : album?.id;
+      await _loadAlbumsForEvent(event, force: true, selectId: id);
+      AppToast.success(album == null ? 'Set created and selected' : 'Set renamed');
+    } catch (_) {
+      AppToast.error('Could not save set. Check your event permissions.');
+    } finally {
+      if (mounted) _safeSetState(() => _savingUploadSet = false);
+    }
+  }
+
+  Future<void> _deleteUploadSet(EventSummary event, AlbumModel album) async {
+    if (!_canManageUploadSets) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete set?'),
+        content: Text('Delete "${album.title}" and all its photos and videos? This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(dialogContext).colorScheme.error),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete set and photos'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || !_canManageUploadSets ||
+        ActiveEventStorage.activeEvent.value?.id != event.id) return;
+    _safeSetState(() => _savingUploadSet = true);
+    try {
+      await DioHelper.delete('/album/delete', queryParameters: {'id': album.id});
+      if (_selectedAlbumId == album.id) _safeSetState(() => _selectedAlbumId = null);
+      await _loadAlbumsForEvent(event, force: true);
+      AppToast.success('Set and photos deleted');
+    } catch (_) {
+      AppToast.error('Could not delete set. Check permissions and try again.');
+      await _loadAlbumsForEvent(event, force: true);
+    } finally {
+      if (mounted) _safeSetState(() => _savingUploadSet = false);
     }
   }
 
@@ -3041,11 +3132,16 @@ class _UploadPageState extends State<UploadPage> with WidgetsBindingObserver {
             eventTitle: activeEvent?.title ?? 'Choose an album first',
             albums: _albums,
             selectedAlbumId: _selectedAlbumId,
+            canManageSets: _canManageUploadSets,
+            onCreateSet: activeEvent == null ? null : () => unawaited(_editUploadSet(activeEvent)),
+            onRenameSet: activeEvent == null ? null : (album) => unawaited(_editUploadSet(activeEvent, album)),
+            onDeleteSet: activeEvent == null ? null : (album) => unawaited(_deleteUploadSet(activeEvent, album)),
             selectedFileCount: _selectedFiles.length,
             isUploading: _uploading,
             receiving:
                 _liveConnectionActive && !_otgStarting && !_usbStartRequested,
             isBusy:
+                _savingUploadSet ||
                 _usbStartRequested ||
                 _otgStarting ||
                 _wirelessScanning ||
@@ -3427,43 +3523,17 @@ class _UploadPageState extends State<UploadPage> with WidgetsBindingObserver {
               ),
 
               // ── Album picker ──
-              if (activeEvent != null && _albums.isNotEmpty)
+              if (activeEvent != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: DropdownButtonFormField<String?>(
-                    initialValue: _selectedAlbumId,
-                    isDense: true,
-                    decoration: InputDecoration(
-                      labelText: 'Upload album',
-                      helperText: _otgImporting
-                          ? 'Stop live shooting to change the album.'
-                          : null,
-                      border: const OutlineInputBorder(),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('No album'),
-                      ),
-                      ..._albums.map(
-                        (album) => DropdownMenuItem<String?>(
-                          value: album.id,
-                          child: Text(album.title),
-                        ),
-                      ),
-                    ],
-                    onChanged:
-                        _uploading ||
-                            _liveConnectionActive ||
-                            _otgStarting ||
-                            _usbStartRequested
-                        ? null
-                        : (value) =>
-                              _safeSetState(() => _selectedAlbumId = value),
+                  child: UploadSetPicker(
+                    albums: _albums,
+                    selectedAlbumId: _selectedAlbumId,
+                    enabled: _canManageUploadSets,
+                    onChanged: (value) => _safeSetState(() => _selectedAlbumId = value),
+                    onCreate: () => unawaited(_editUploadSet(activeEvent)),
+                    onRename: (album) => unawaited(_editUploadSet(activeEvent, album)),
+                    onDelete: (album) => unawaited(_deleteUploadSet(activeEvent, album)),
                   ),
                 ),
 

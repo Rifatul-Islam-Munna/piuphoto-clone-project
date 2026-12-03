@@ -386,7 +386,7 @@ export default function UserDashboard() {
 
   const deleteAlbum = async (album: AlbumType) => {
     if (
-      !confirm(`Delete album "${album.title}"? Images stay in event gallery.`)
+      !confirm(`Delete set "${album.title}" and all its photos and videos? This cannot be undone.`)
     ) {
       return;
     }
@@ -916,7 +916,7 @@ export default function UserDashboard() {
                                 onClick={() => handleOpenAlbumsDialog(event)}
                               >
                                 <FolderPlus className="mr-2 h-4 w-4" />
-                                Albums
+                                Photo sets
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 onClick={() => {
@@ -1328,9 +1328,9 @@ export default function UserDashboard() {
         <Dialog open={!!albumEvent} onOpenChange={handleCloseAlbumsDialog}>
           <DialogContent className="max-w-2xl">
             <DialogHeader>
-              <DialogTitle>Event Albums</DialogTitle>
+              <DialogTitle>Collection photo sets</DialogTitle>
               <DialogDescription>
-                Create albums for {albumEvent?.title || "this event"}.
+                Create photo sets for {albumEvent?.title || "this collection"}.
               </DialogDescription>
             </DialogHeader>
 
@@ -1338,9 +1338,9 @@ export default function UserDashboard() {
               <PendingTeamInvitations />
               <div className="grid gap-3 rounded-lg border p-4">
                 <div>
-                  <h3 className="font-medium">Create album</h3>
+                  <h3 className="font-medium">Create set</h3>
                   <p className="text-sm text-muted-foreground">
-                    Photographers can upload into event albums.
+                    Photographers can upload directly into sets.
                   </p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -1367,7 +1367,7 @@ export default function UserDashboard() {
                   disabled={!albumForm.title.trim() || albumsLoading}
                 >
                   <FolderPlus className="mr-2 h-4 w-4" />
-                  Create Album
+                  Create set
                 </Button>
               </div>
 
@@ -1377,7 +1377,7 @@ export default function UserDashboard() {
                 </div>
               ) : albums.length === 0 ? (
                 <div className="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-                  No albums yet.
+                  No sets yet.
                 </div>
               ) : (
                 <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
@@ -1397,13 +1397,10 @@ export default function UserDashboard() {
                         size="sm"
                         onClick={() =>
                           albumEvent &&
-                          window.open(
-                            `${getPublicGalleryUrl(albumEvent._id)}`,
-                            "_blank",
-                          )
+                          (window.location.hash = "/planner/gallery?eventId=" + encodeURIComponent(albumEvent._id) + "&albumId=" + encodeURIComponent(album._id))
                         }
                       >
-                        Open Gallery
+                        Open set
                       </Button>
                       <Button
                         variant="destructive"

@@ -14,6 +14,9 @@ export class Album {
   @Prop({ trim: true })
   description?: string;
 
+  @Prop({ default: false, index: true })
+  deleting?: boolean;
+
   @Prop({ type: Types.ObjectId, ref: 'Event', required: true, index: true })
   eventId: Types.ObjectId;
 

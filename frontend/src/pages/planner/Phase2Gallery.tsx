@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import WorkspaceLayout from "@/components/WorkspaceLayout";
+import CollectionSets, { type PhotoSet } from "@/components/gallery/CollectionSets";
 import DeletePhotosDialog from "@/components/gallery/DeletePhotosDialog";
 import { useDeleteGalleryPhotos } from "@/hooks/use-delete-gallery-photos";
 import { useSearchParams } from "react-router-dom";
@@ -40,7 +41,7 @@ import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 
 type EventType = { _id: string; title: string };
 type EventsResponse = { data: EventType[] };
-type AlbumType = { _id: string; title: string };
+type AlbumType = PhotoSet;
 type ImageType = {
   _id: string;
   imageUrl: string;
@@ -209,7 +210,7 @@ export default function Phase2Gallery() {
       return results.length;
     },
     onSuccess: (count) => {
-      toast.success(`${count} photos moved to category`);
+      toast.success(`${count} photos moved to set`);
       setSelected(new Set());
       refresh();
     },
@@ -373,7 +374,7 @@ export default function Phase2Gallery() {
             <p className="text-sm font-medium text-muted-foreground">
               Phase 2 AI workflow
             </p>
-            <h1 className="text-2xl font-bold">AI Review, Enhance & Publish</h1>
+            <h1 className="text-2xl font-bold">Collections & photo sets</h1>
             <p className="mt-1 text-sm text-muted-foreground">
               Cull blur/duplicates, search photo metadata, batch enhance,
               review, and publish while the event is live.
@@ -419,6 +420,7 @@ export default function Phase2Gallery() {
           </div>
         </div>
 
+        <CollectionSets key={selectedEventId} eventId={selectedEventId} sets={albumsQuery.data?.data || []} selected={albumFilter} onSelect={id => { setAlbumFilter(id); setPage(1); setSelected(new Set()); setSearchResults(null); }} onRefresh={refresh} />
         <Card>
           <CardContent className="space-y-4 p-4">
             <div className="grid gap-3 lg:grid-cols-[1fr_180px_auto_auto]">
@@ -502,7 +504,7 @@ export default function Phase2Gallery() {
               </Button>
               <Select value={moveAlbumId} onValueChange={setMoveAlbumId}>
                 <SelectTrigger className="h-9 w-48">
-                  <SelectValue placeholder="Move to category" />
+                  <SelectValue placeholder="Move to set" />
                 </SelectTrigger>
                 <SelectContent>
                   {(albumsQuery.data?.data || []).map((album) => (
@@ -519,7 +521,7 @@ export default function Phase2Gallery() {
                 onClick={() => moveCategory.mutate()}
               >
                 {moveCategory.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                Move category
+                Move to set
               </Button>              <Select value={preset} onValueChange={setPreset}>
                 <SelectTrigger className="h-9 w-56">
                   <SelectValue />
