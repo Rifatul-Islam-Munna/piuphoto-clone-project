@@ -3,6 +3,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Loader2, Share2, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import PlannerLayout from "../planner/PlannerLayout";
+import DeletePhotosDialog from "@/components/gallery/DeletePhotosDialog";
+import { useDeleteGalleryPhotos } from "@/hooks/use-delete-gallery-photos";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,7 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  DeleteRequestAxios,
+
   PatchRequestAxios,
   PostRequestAxios,
 } from "@/api-hooks/api-hooks";
@@ -94,22 +96,7 @@ export default function UserGallery() {
     [events, selectedEventId],
   );
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const [response, error] = await DeleteRequestAxios<{ message: string }>(
-        `/eventImage/delete?id=${id}`,
-        { withToken: true, withCredentials: true },
-      );
-      if (error || !response)
-        throw new Error(error?.message || "Delete failed");
-      return response;
-    },
-    onSuccess: () => {
-      toast.success("Image deleted");
-      queryClient.invalidateQueries({ queryKey: ["user-gallery-images"] });
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const deletePhotos = useDeleteGalleryPhotos((ids) => { if (page > 1 && (imagesQuery.data?.data || []).every((image) => ids.includes(image._id))) setPage((current) => Math.max(1, current - 1)); });
 
   const publishMutation = useMutation({
     mutationFn: async (image: ImageType) => {
@@ -274,7 +261,7 @@ export default function UserGallery() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          onClick={() => deleteMutation.mutate(image._id)}
+                          disabled={deletePhotos.pending} aria-label="Delete photo" onClick={() => deletePhotos.request([image._id])}
                         >
                           <Trash2 className="h-4 w-4 text-destructive" />
                         </Button>
@@ -311,6 +298,7 @@ export default function UserGallery() {
           </CardContent>
         </Card>
 
+        <DeletePhotosDialog count={deletePhotos.count} pending={deletePhotos.pending} onClose={deletePhotos.close} onConfirm={deletePhotos.confirm} />
         <Dialog
           open={!!enhanceImage}
           onOpenChange={(open) => !open && setEnhanceImage(null)}

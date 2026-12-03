@@ -72,12 +72,8 @@ const Login = () => {
       <header className="border-b border-border bg-card/80 backdrop-blur-md">
         <div className="container-custom flex h-16 items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-secondary">
-              <span className="text-lg font-bold text-primary-foreground">
-                n
-              </span>
-            </div>
-            <span className="text-xl font-bold text-foreground">airpix</span>
+            <img src="/aipix-icon.jpg" alt="Airpix logo" className="h-9 w-9 rounded-lg object-contain" />
+            <span className="text-xl font-bold text-foreground">Airpix</span>
           </Link>
 
           <Button variant="hero-outline" size="sm" asChild>
@@ -129,7 +125,7 @@ const Login = () => {
             </div>
             <h2 className="text-3xl font-bold text-foreground">Welcome back</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              Login to your airpix account.
+              Login to your Airpix account.
             </p>
           </div>
 
@@ -205,7 +201,7 @@ const Login = () => {
           </Button>
 
           <p className="mt-6 text-center text-sm text-muted-foreground">
-            New to airpix?{" "}
+            New to Airpix?{" "}
             <Link
               to="/register"
               className="font-semibold text-primary hover:text-primary/80"

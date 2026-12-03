@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Camera, Mail, Lock, UserRound } from "lucide-react";
+import { Mail, Lock, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,8 +31,8 @@ export default function Register() {
     <div className="min-h-screen bg-muted/30 px-4 py-10">
       <div className="mx-auto w-full max-w-lg rounded-2xl border bg-background p-6 shadow-sm sm:p-8">
         <Link to="/" className="mb-7 flex items-center gap-2 text-lg font-bold">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-foreground text-background"><Camera className="h-5 w-5" /></span>
-          airpix
+          <img src="/aipix-icon.jpg" alt="Airpix logo" className="h-9 w-9 rounded-lg object-contain" />
+          Airpix
         </Link>
         <h1 className="text-3xl font-bold">Create your workspace</h1>
         <p className="mt-2 text-sm text-muted-foreground">Choose Photographer for solo sessions and assignments, or Event Planner for full event operations.</p>

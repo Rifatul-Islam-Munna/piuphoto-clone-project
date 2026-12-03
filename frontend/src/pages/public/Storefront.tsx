@@ -164,7 +164,7 @@ export default function Storefront() {
                 className="h-9 max-w-28 object-contain"
               />
             ) : (
-              <span className="font-bold">airpix store</span>
+              <span className="font-bold">Airpix Store</span>
             )}
             <span className="hidden text-sm text-muted-foreground sm:inline">
               {catalog.event.title}

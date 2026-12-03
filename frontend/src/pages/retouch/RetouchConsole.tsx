@@ -16,6 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import RetouchLayout from "./RetouchLayout";
 import PhotographerLayout from "../photographer/PhotographerLayout";
+import PlannerLayout from "../planner/PlannerLayout";
+import { useLocation } from "react-router-dom";
 
 type EventRow={_id:string;title:string};
 type Membership={role:string;status:string;eventId:EventRow|string};
@@ -29,7 +31,7 @@ const statuses=["all","incoming","assigned","downloaded","retouching","ready_for
 const baseUrl=import.meta.env.VITE_BASE_URL??"";
 
 export default function RetouchConsole(){
-  const queryClient=useQueryClient(); const access=useWorkspaceAccess();
+  const queryClient=useQueryClient(); const access=useWorkspaceAccess(); const { pathname } = useLocation();
   const owned=useQueryWrapper<{data:EventRow[]}>(["retouch-owned-events"],"/event/my-events?page=1&limit=100",{withToken:true,withCredentials:true});
   const mine=useQueryWrapper<{data:Membership[]}>(["retouch-memberships"],"/event-members/mine",{withToken:true,withCredentials:true});
   const events=useMemo(()=>{const map=new Map<string,EventRow>(); for(const row of owned.data?.data||[]) map.set(row._id,row); for(const membership of mine.data?.data||[]){ if(membership.status!=="active") continue; const event=membership.eventId; if(typeof event==="object"&&event?._id) map.set(event._id,event); } return [...map.values()];},[owned.data?.data,mine.data?.data]);
@@ -61,7 +63,7 @@ export default function RetouchConsole(){
   const saveSettings=useMutation({mutationFn:async(next:Settings)=>{const [r,e]=await PatchRequestAxios("/retouch/settings",{eventId:selectedEventId,...next},{withToken:true,withCredentials:true});if(e||!r)throw new Error(e?.message||"Could not save workflow");return r;},onSuccess:()=>{toast.success("Retouch workflow updated");refresh();},onError:(e:Error)=>toast.error(e.message)});
   const bulkReview=useMutation({mutationFn:async(decision:"approve"|"reject")=>{if(!selected.size)throw new Error("Select review jobs first");const [r,e]=await PatchRequestAxios("/retouch/review-batch",{jobIds:[...selected],decision,publish:true},{withToken:true,withCredentials:true});if(e||!r)throw new Error(e?.message||"Bulk review failed");return r;},onSuccess:(_,decision)=>{toast.success(decision==="approve"?"Selected retouches approved":"Selected retouches rejected");setSelected(new Set());refresh();},onError:(e:Error)=>toast.error(e.message)});
   const rows=jobs.data?.data||[]; const toggle=(id:string)=>setSelected(current=>{const next=new Set(current);next.has(id)?next.delete(id):next.add(id);return next;});
-  const userRaw=localStorage.getItem("user"); const user=userRaw?JSON.parse(userRaw):null; const Layout=user?.role==="photographer"?PhotographerLayout:RetouchLayout;
+  const Layout = pathname.startsWith("/photographer/") ? PhotographerLayout : access.data?.planner ? PlannerLayout : access.data?.photographer ? PhotographerLayout : RetouchLayout;
   return <Layout><div className="space-y-5">
     <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between"><div><p className="text-sm font-medium text-muted-foreground">Phase 3 production</p><h1 className="text-2xl font-bold">Retouch & Review Console</h1><p className="mt-1 text-sm text-muted-foreground">Incoming → download → retouch → review → publish.</p></div><div className="grid gap-2 sm:grid-cols-2"><div><Label>Event</Label><Select value={selectedEventId} onValueChange={v=>{setEventId(v);setSelected(new Set())}}><SelectTrigger className="w-64"><SelectValue placeholder="Choose event"/></SelectTrigger><SelectContent>{events.map(event=><SelectItem key={event._id} value={event._id}>{event.title}</SelectItem>)}</SelectContent></Select></div><div><Label>Status</Label><Select value={status} onValueChange={setStatus}><SelectTrigger className="w-52"><SelectValue/></SelectTrigger><SelectContent>{statuses.map(value=><SelectItem key={value} value={value}>{value.replace(/_/g," ")}</SelectItem>)}</SelectContent></Select></div></div></div>
     <Card><CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4"><div><Label>Category filter</Label><Select value={albumId} onValueChange={setAlbumId}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{(albums.data?.data||[]).map(album=><SelectItem key={album._id} value={album._id}>{album.title}</SelectItem>)}</SelectContent></Select></div>{access.data?.planner?<div><Label>Photographer</Label><Select value={photographerId} onValueChange={setPhotographerId}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All photographers</SelectItem>{photographers.map(row=><SelectItem key={row.userId!._id} value={row.userId!._id}>{row.userId?.name||row.userId?.email}</SelectItem>)}</SelectContent></Select></div>:<div/>}<div><Label>From</Label><Input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></div><div><Label>To</Label><Input type="date" value={to} onChange={e=>setTo(e.target.value)}/></div></CardContent></Card>

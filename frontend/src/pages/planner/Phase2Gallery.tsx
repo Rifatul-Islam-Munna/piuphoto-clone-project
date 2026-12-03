@@ -10,10 +10,14 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   WandSparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import WorkspaceLayout from "@/components/WorkspaceLayout";
+import DeletePhotosDialog from "@/components/gallery/DeletePhotosDialog";
+import { useDeleteGalleryPhotos } from "@/hooks/use-delete-gallery-photos";
+import { useSearchParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -85,7 +89,9 @@ const enhancePresets = [
 
 export default function Phase2Gallery() {
   const queryClient = useQueryClient();
-  const [eventId, setEventId] = useState("");
+  const [params] = useSearchParams();
+  const [eventId, setEventId] = useState(params.get("eventId") || "");
+  const [albumFilter, setAlbumFilter] = useState(params.get("albumId") || "all");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [preset, setPreset] = useState(enhancePresets[0]);
@@ -105,9 +111,9 @@ export default function Phase2Gallery() {
   const events = eventsQuery.data?.data || [];
   const selectedEventId = eventId || events[0]?._id || "";
   const imagesQuery = useQueryWrapper<ImagesResponse>(
-    ["phase2-gallery-images", selectedEventId, page],
+    ["phase2-gallery-images", selectedEventId, albumFilter, page],
     selectedEventId
-      ? `/eventImage/get-all?eventId=${selectedEventId}&page=${page}&limit=24`
+      ? `/eventImage/get-all?eventId=${selectedEventId}&page=${page}&limit=24${albumFilter !== "all" ? "&albumId=" + encodeURIComponent(albumFilter) : ""}`
       : "/eventImage/get-all?page=1&limit=24",
     {
       withToken: true,
@@ -139,6 +145,12 @@ export default function Phase2Gallery() {
   );
   const visibleImages = searchResults ?? imagesQuery.data?.data ?? [];
   const selectedIds = [...selected];
+  const deletePhotos = useDeleteGalleryPhotos((ids) => {
+    const removed = new Set(ids);
+    setSelected((current) => new Set([...current].filter((id) => !removed.has(id))));
+    setSearchResults((current) => current?.filter((image) => !removed.has(image._id)) ?? null);
+    if (page > 1 && !searchResults && visibleImages.every((image) => removed.has(image._id))) setPage((current) => Math.max(1, current - 1));
+  });
 
   const refresh = () => {
     setSearchResults(null);
@@ -373,6 +385,7 @@ export default function Phase2Gallery() {
               value={selectedEventId}
               onValueChange={(value) => {
                 setEventId(value);
+                setAlbumFilter("all");
                 setPage(1);
                 setSelected(new Set());
                 setSearchResults(null);
@@ -468,6 +481,7 @@ export default function Phase2Gallery() {
                   : "Select page"}
               </Button>
               <Badge variant="secondary">{selected.size} selected</Badge>
+              <Button size="sm" variant="destructive" disabled={!selected.size || deletePhotos.pending} onClick={() => deletePhotos.request(selectedIds)}><Trash2 className="mr-2 h-4 w-4" />Delete selected</Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -549,7 +563,7 @@ export default function Phase2Gallery() {
 
         <Card>
           <CardHeader>
-            <CardTitle>{selectedEvent?.title || "Event photos"}</CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-3"><CardTitle>{selectedEvent?.title || "Event photos"}</CardTitle><Select value={albumFilter} onValueChange={(value) => { setAlbumFilter(value); setPage(1); setSelected(new Set()); setSearchResults(null); }}><SelectTrigger aria-label="Filter collection" className="w-56"><SelectValue placeholder="All collections" /></SelectTrigger><SelectContent><SelectItem value="all">All collections</SelectItem>{(albumsQuery.data?.data || []).map((album) => <SelectItem key={album._id} value={album._id}>{album.title}</SelectItem>)}</SelectContent></Select></div>
           </CardHeader>
           <CardContent>
             {imagesQuery.isLoading && !searchResults ? (
@@ -640,6 +654,7 @@ export default function Phase2Gallery() {
                         ))}
                       </div>
                       <div className="flex flex-wrap gap-2 border-t pt-3">
+                        <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={deletePhotos.pending} onClick={() => deletePhotos.request([image._id])} aria-label="Delete photo or video"><Trash2 className="mr-1 h-4 w-4" />Delete</Button>
                         {image.isEnhanced && image.enhancedFromId ? (
                           <Button size="sm" variant="outline" onClick={() => void openCompare(image)}>Before / after</Button>
                         ) : null}
@@ -698,7 +713,7 @@ export default function Phase2Gallery() {
                   variant="outline"
                   size="sm"
                   disabled={!imagesQuery.data.hasPreviousPage}
-                  onClick={() => setPage((value) => Math.max(1, value - 1))}
+                  onClick={() => { setSelected(new Set()); setPage((value) => Math.max(1, value - 1)); }}
                 >
                   Previous
                 </Button>
@@ -709,7 +724,7 @@ export default function Phase2Gallery() {
                   variant="outline"
                   size="sm"
                   disabled={!imagesQuery.data.hasNextPage}
-                  onClick={() => setPage((value) => value + 1)}
+                  onClick={() => { setSelected(new Set()); setPage((value) => value + 1); }}
                 >
                   Next
                 </Button>
@@ -718,6 +733,7 @@ export default function Phase2Gallery() {
           </CardContent>
         </Card>
 
+        <DeletePhotosDialog count={deletePhotos.count} pending={deletePhotos.pending} onClose={deletePhotos.close} onConfirm={deletePhotos.confirm} />
         {compare ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setCompare(null)}>
             <div className="w-full max-w-5xl rounded-2xl bg-background p-4" onClick={(event) => event.stopPropagation()}>

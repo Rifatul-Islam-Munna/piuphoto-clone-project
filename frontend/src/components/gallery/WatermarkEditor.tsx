@@ -157,7 +157,7 @@ export default function WatermarkEditor({
               {logoUrl ? (
                 <img src={logoUrl} alt="" className="max-h-9 max-w-28 object-contain" />
               ) : whiteLabel ? null : (
-                <span className="text-sm font-bold tracking-wide">airpix</span>
+                <span className="text-sm font-bold tracking-wide">Airpix</span>
               )}
             </div>
             <div>

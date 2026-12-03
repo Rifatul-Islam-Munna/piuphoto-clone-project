@@ -1,4 +1,4 @@
-﻿export type LanguageCode = "en" | "gr";
+export type LanguageCode = "en" | "gr";
 
 export type LocalizedText = {
   en: string;
@@ -122,7 +122,7 @@ export type SiteSettingsResponse = {
 export const defaultSiteSettings: SiteSettings = {
   key: "website",
   site: {
-    title: "airplex",
+    title: "Airpix",
     logoUrl: "",
   },
   navbar: {
@@ -211,12 +211,12 @@ export const defaultSiteSettings: SiteSettings = {
   apiSection: {
     heading: { en: "API Integration for Every Company", gr: "Î•Î½ÏƒÏ‰Î¼Î±Ï„Ï‰ÏƒÎ· API Î³Î¹Î± ÎºÎ±Î¸Îµ ÎµÏ„Î±Î¹ÏÎµÎ¹Î±" },
     description: {
-      en: "Seamlessly integrate airplex into your existing workflow",
-      gr: "Î•Î½ÏƒÏ‰Î¼Î±Ï„Ï‰ÏƒÏ„Îµ Ï„Î¿ airplex Î¿Î¼Î±Î»Î± ÏƒÏ„Î·Î½ Ï…Ï€Î±ÏÏ‡Î¿Ï…ÏƒÎ± ÏÎ¿Î· ÎµÏÎ³Î±ÏƒÎ¹Î±Ï‚ ÏƒÎ±Ï‚",
+      en: "Seamlessly integrate Airpix into your existing workflow",
+      gr: "Î•Î½ÏƒÏ‰Î¼Î±Ï„Ï‰ÏƒÏ„Îµ Ï„Î¿ Airpix Î¿Î¼Î±Î»Î± ÏƒÏ„Î·Î½ Ï…Ï€Î±ÏÏ‡Î¿Ï…ÏƒÎ± ÏÎ¿Î· ÎµÏÎ³Î±ÏƒÎ¹Î±Ï‚ ÏƒÎ±Ï‚",
     },
     cardTitle: {
-      en: "Integrate airplex in your product or website with ease",
-      gr: "Î•Î½ÏƒÏ‰Î¼Î±Ï„Ï‰ÏƒÏ„Îµ Ï„Î¿ airplex ÏƒÏ„Î¿ Ï€ÏÎ¿ÏŠÎ¿Î½ Î® ÏƒÏ„Î·Î½ Î¹ÏƒÏ„Î¿ÏƒÎµÎ»Î¹Î´Î± ÏƒÎ±Ï‚ ÎµÏ…ÎºÎ¿Î»Î±",
+      en: "Integrate Airpix in your product or website with ease",
+      gr: "Î•Î½ÏƒÏ‰Î¼Î±Ï„Ï‰ÏƒÏ„Îµ Ï„Î¿ Airpix ÏƒÏ„Î¿ Ï€ÏÎ¿ÏŠÎ¿Î½ Î® ÏƒÏ„Î·Î½ Î¹ÏƒÏ„Î¿ÏƒÎµÎ»Î¹Î´Î± ÏƒÎ±Ï‚ ÎµÏ…ÎºÎ¿Î»Î±",
     },
     imageUrl: "",
     features: [
@@ -257,8 +257,8 @@ export const defaultSiteSettings: SiteSettings = {
   caseStudy: {
     imageUrl: "",
     quote: {
-      en: "airplex transformed how we deliver wedding photos. Guests can now see and share their photos in real-time, creating an unforgettable experience. Our client satisfaction has never been higher.",
-      gr: "Î¤Î¿ airplex Î¼ÎµÏ„Î±Î¼Î¿ÏÏ†Ï‰ÏƒÎµ Ï„Î¿Î½ Ï„ÏÎ¿Ï€Î¿ Ï€Î¿Ï… Ï€Î±ÏÎ±Î´Î¹Î´Î¿Ï…Î¼Îµ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¹ÎµÏ‚ Î³Î±Î¼Î¿Ï…. ÎŸÎ¹ ÎºÎ±Î»ÎµÏƒÎ¼ÎµÎ½Î¿Î¹ Î¼Ï€Î¿ÏÎ¿Ï…Î½ Ï„Ï‰ÏÎ± Î½Î± Î²Î»ÎµÏ€Î¿Ï…Î½ ÎºÎ±Î¹ Î½Î± Î¼Î¿Î¹ÏÎ±Î¶Î¿Î½Ï„Î±Î¹ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¹ÎµÏ‚ ÏƒÎµ Ï€ÏÎ±Î³Î¼Î±Ï„Î¹ÎºÎ¿ Ï‡ÏÎ¿Î½Î¿, Î´Î·Î¼Î¹Î¿Ï…ÏÎ³Ï‰Î½Ï„Î±Ï‚ Î±Î¾Î­Ï‡Î±ÏƒÏ„Î· ÎµÎ¼Ï€ÎµÎ¹ÏÎ¹Î±. Î— Î¹ÎºÎ±Î½Î¿Ï€Î¿Î¹Î·ÏƒÎ· Ï„Ï‰Î½ Ï€ÎµÎ»Î±Ï„Ï‰Î½ Î¼Î±Ï‚ Î´ÎµÎ½ Î·Ï„Î±Î½ Ï€Î¿Ï„Îµ Ï…ÏˆÎ·Î»Î¿Ï„ÎµÏÎ·.",
+      en: "Airpix transformed how we deliver wedding photos. Guests can now see and share their photos in real-time, creating an unforgettable experience. Our client satisfaction has never been higher.",
+      gr: "Î¤Î¿ Airpix Î¼ÎµÏ„Î±Î¼Î¿ÏÏ†Ï‰ÏƒÎµ Ï„Î¿Î½ Ï„ÏÎ¿Ï€Î¿ Ï€Î¿Ï… Ï€Î±ÏÎ±Î´Î¹Î´Î¿Ï…Î¼Îµ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¹ÎµÏ‚ Î³Î±Î¼Î¿Ï…. ÎŸÎ¹ ÎºÎ±Î»ÎµÏƒÎ¼ÎµÎ½Î¿Î¹ Î¼Ï€Î¿ÏÎ¿Ï…Î½ Ï„Ï‰ÏÎ± Î½Î± Î²Î»ÎµÏ€Î¿Ï…Î½ ÎºÎ±Î¹ Î½Î± Î¼Î¿Î¹ÏÎ±Î¶Î¿Î½Ï„Î±Î¹ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¹ÎµÏ‚ ÏƒÎµ Ï€ÏÎ±Î³Î¼Î±Ï„Î¹ÎºÎ¿ Ï‡ÏÎ¿Î½Î¿, Î´Î·Î¼Î¹Î¿Ï…ÏÎ³Ï‰Î½Ï„Î±Ï‚ Î±Î¾Î­Ï‡Î±ÏƒÏ„Î· ÎµÎ¼Ï€ÎµÎ¹ÏÎ¹Î±. Î— Î¹ÎºÎ±Î½Î¿Ï€Î¿Î¹Î·ÏƒÎ· Ï„Ï‰Î½ Ï€ÎµÎ»Î±Ï„Ï‰Î½ Î¼Î±Ï‚ Î´ÎµÎ½ Î·Ï„Î±Î½ Ï€Î¿Ï„Îµ Ï…ÏˆÎ·Î»Î¿Ï„ÎµÏÎ·.",
     },
     name: "Sarah Chen",
     title: { en: "Lead Photographer", gr: "Î•Ï€Î¹ÎºÎµÏ†Î±Î»Î·Ï‚ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¿Ï‚" },
@@ -266,15 +266,15 @@ export const defaultSiteSettings: SiteSettings = {
   },
   newsroom: {
     heading: { en: "Newsroom", gr: "ÎÎµÎ±" },
-    description: { en: "Stay updated with the latest from airplex", gr: "ÎœÎµÎ¹Î½ÎµÏ„Îµ ÎµÎ½Î·Î¼ÎµÏÏ‰Î¼ÎµÎ½Î¿Î¹ Î¼Îµ Ï„Î± Î½ÎµÎ± Ï„Î¿Ï… airplex" },
+    description: { en: "Stay updated with the latest from Airpix", gr: "ÎœÎµÎ¹Î½ÎµÏ„Îµ ÎµÎ½Î·Î¼ÎµÏÏ‰Î¼ÎµÎ½Î¿Î¹ Î¼Îµ Ï„Î± Î½ÎµÎ± Ï„Î¿Ï… Airpix" },
     readMoreLabel: { en: "Read more", gr: "Î”Î¹Î±Î²Î±ÏƒÏ„Îµ Ï€ÎµÏÎ¹ÏƒÏƒÎ¿Ï„ÎµÏÎ±" },
     items: [
       {
         date: "Jan 15, 2026",
         imageUrl: "",
         title: {
-          en: "airplex Launches AI-Powered Photo Selection Feature",
-          gr: "Î¤Î¿ airplex Î»Î±Î½ÏƒÎ±ÏÎµÎ¹ Î´Ï…Î½Î±Ï„Î¿Ï„Î·Ï„Î± ÎµÏ€Î¹Î»Î¿Î³Î·Ï‚ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¹Ï‰Î½ Î¼Îµ AI",
+          en: "Airpix Launches AI-Powered Photo Selection Feature",
+          gr: "Î¤Î¿ Airpix Î»Î±Î½ÏƒÎ±ÏÎµÎ¹ Î´Ï…Î½Î±Ï„Î¿Ï„Î·Ï„Î± ÎµÏ€Î¹Î»Î¿Î³Î·Ï‚ Ï†Ï‰Ï„Î¿Î³ÏÎ±Ï†Î¹Ï‰Î½ Î¼Îµ AI",
         },
         excerpt: {
           en: "Our new AI technology automatically selects the best photos from your event, saving photographers hours of manual curation work.",
@@ -297,8 +297,8 @@ export const defaultSiteSettings: SiteSettings = {
         date: "Dec 10, 2025",
         imageUrl: "",
         title: {
-          en: "airplex Partners with Major Camera Manufacturers",
-          gr: "Î¤Î¿ airplex ÏƒÏ…Î½ÎµÏÎ³Î±Î¶ÎµÏ„Î±Î¹ Î¼Îµ Î¼ÎµÎ³Î±Î»Î¿Ï…Ï‚ ÎºÎ±Ï„Î±ÏƒÎºÎµÏ…Î±ÏƒÏ„ÎµÏ‚ ÎºÎ±Î¼ÎµÏÏ‰Î½",
+          en: "Airpix Partners with Major Camera Manufacturers",
+          gr: "Î¤Î¿ Airpix ÏƒÏ…Î½ÎµÏÎ³Î±Î¶ÎµÏ„Î±Î¹ Î¼Îµ Î¼ÎµÎ³Î±Î»Î¿Ï…Ï‚ ÎºÎ±Ï„Î±ÏƒÎºÎµÏ…Î±ÏƒÏ„ÎµÏ‚ ÎºÎ±Î¼ÎµÏÏ‰Î½",
         },
         excerpt: {
           en: "New partnerships enable seamless integration with Canon, Nikon, and Sony cameras for enhanced workflow efficiency.",
@@ -321,7 +321,7 @@ export const defaultSiteSettings: SiteSettings = {
     featuresHeading: { en: "Features", gr: "Î”Ï…Î½Î±Ï„Î¿Ï„Î·Ï„ÎµÏ‚" },
     companyHeading: { en: "Company", gr: "Î•Ï„Î±Î¹ÏÎµÎ¹Î±" },
     contactHeading: { en: "Contact", gr: "Î•Ï€Î¹ÎºÎ¿Î¹Î½Ï‰Î½Î¹Î±" },
-    copyrightText: { en: "Â© 2026 airplex. All rights reserved.", gr: "Â© 2026 airplex. ÎŸÎ»Î± Ï„Î± Î´Î¹ÎºÎ±Î¹Ï‰Î¼Î±Ï„Î± Î´Î¹Î±Ï„Î·ÏÎ¿Ï…Î½Ï„Î±Î¹." },
+    copyrightText: { en: "Â© 2026 Airpix. All rights reserved.", gr: "Â© 2026 Airpix. ÎŸÎ»Î± Ï„Î± Î´Î¹ÎºÎ±Î¹Ï‰Î¼Î±Ï„Î± Î´Î¹Î±Ï„Î·ÏÎ¿Ï…Î½Ï„Î±Î¹." },
     featuresLinks: [
       { label: { en: "Real-Time Transfer", gr: "Realtime Î¼ÎµÏ„Î±Ï†Î¿ÏÎ±" }, href: "#" },
       { label: { en: "AI Selection", gr: "Î•Ï€Î¹Î»Î¿Î³Î· AI" }, href: "#" },
@@ -350,8 +350,8 @@ export const defaultSiteSettings: SiteSettings = {
   policy: {
     privacyPolicy: [
       {
-        en: "We collect account, usage, and uploaded content data needed to operate airplex services.",
-        gr: "Î£Ï…Î»Î»ÎµÎ³Î¿Ï…Î¼Îµ ÏƒÏ„Î¿Î¹Ï‡ÎµÎ¹Î± Î»Î¿Î³Î±ÏÎ¹Î±ÏƒÎ¼Î¿Ï…, Ï‡ÏÎ·ÏƒÎ·Ï‚ ÎºÎ±Î¹ Î±Î½ÎµÎ²Î±ÏƒÎ¼ÎµÎ½Î¿Ï… Ï€ÎµÏÎ¹ÎµÏ‡Î¿Î¼ÎµÎ½Î¿Ï… Ï€Î¿Ï… Î±Ï€Î±Î¹Ï„Î¿Ï…Î½Ï„Î±Î¹ Î³Î¹Î± Ï„Î· Î»ÎµÎ¹Ï„Î¿Ï…ÏÎ³Î¹Î± Ï„Î¿Ï… airplex.",
+        en: "We collect account, usage, and uploaded content data needed to operate Airpix services.",
+        gr: "Î£Ï…Î»Î»ÎµÎ³Î¿Ï…Î¼Îµ ÏƒÏ„Î¿Î¹Ï‡ÎµÎ¹Î± Î»Î¿Î³Î±ÏÎ¹Î±ÏƒÎ¼Î¿Ï…, Ï‡ÏÎ·ÏƒÎ·Ï‚ ÎºÎ±Î¹ Î±Î½ÎµÎ²Î±ÏƒÎ¼ÎµÎ½Î¿Ï… Ï€ÎµÏÎ¹ÎµÏ‡Î¿Î¼ÎµÎ½Î¿Ï… Ï€Î¿Ï… Î±Ï€Î±Î¹Ï„Î¿Ï…Î½Ï„Î±Î¹ Î³Î¹Î± Ï„Î· Î»ÎµÎ¹Ï„Î¿Ï…ÏÎ³Î¹Î± Ï„Î¿Ï… Airpix.",
       },
       {
         en: "We use your data to deliver photo streaming, account access, billing, support, and security.",
@@ -364,8 +364,8 @@ export const defaultSiteSettings: SiteSettings = {
     ],
     termsAndConditions: [
       {
-        en: "By using airplex, you agree to use the service lawfully and only for content you own or are authorized to manage.",
-        gr: "Î§ÏÎ·ÏƒÎ¹Î¼Î¿Ï€Î¿Î¹Ï‰Î½Ï„Î±Ï‚ Ï„Î¿ airplex, ÏƒÏ…Î¼Ï†Ï‰Î½ÎµÎ¹Ï„Îµ Î½Î± Ï‡ÏÎ·ÏƒÎ¹Î¼Î¿Ï€Î¿Î¹ÎµÎ¹Ï„Îµ Ï„Î·Î½ Ï…Ï€Î·ÏÎµÏƒÎ¹Î± Î½Î¿Î¼Î¹Î¼Î± ÎºÎ±Î¹ Î¼Î¿Î½Î¿ Î³Î¹Î± Ï€ÎµÏÎ¹ÎµÏ‡Î¿Î¼ÎµÎ½Î¿ Ï€Î¿Ï… ÎºÎ±Ï„ÎµÏ‡ÎµÏ„Îµ Î® ÎµÏ‡ÎµÏ„Îµ Î±Î´ÎµÎ¹Î± Î½Î± Î´Î¹Î±Ï‡ÎµÎ¹ÏÎ¹Î¶ÎµÏƒÏ„Îµ.",
+        en: "By using Airpix, you agree to use the service lawfully and only for content you own or are authorized to manage.",
+        gr: "Î§ÏÎ·ÏƒÎ¹Î¼Î¿Ï€Î¿Î¹Ï‰Î½Ï„Î±Ï‚ Ï„Î¿ Airpix, ÏƒÏ…Î¼Ï†Ï‰Î½ÎµÎ¹Ï„Îµ Î½Î± Ï‡ÏÎ·ÏƒÎ¹Î¼Î¿Ï€Î¿Î¹ÎµÎ¹Ï„Îµ Ï„Î·Î½ Ï…Ï€Î·ÏÎµÏƒÎ¹Î± Î½Î¿Î¼Î¹Î¼Î± ÎºÎ±Î¹ Î¼Î¿Î½Î¿ Î³Î¹Î± Ï€ÎµÏÎ¹ÎµÏ‡Î¿Î¼ÎµÎ½Î¿ Ï€Î¿Ï… ÎºÎ±Ï„ÎµÏ‡ÎµÏ„Îµ Î® ÎµÏ‡ÎµÏ„Îµ Î±Î´ÎµÎ¹Î± Î½Î± Î´Î¹Î±Ï‡ÎµÎ¹ÏÎ¹Î¶ÎµÏƒÏ„Îµ.",
       },
       {
         en: "You are responsible for account security, uploaded content, and activity performed through your account.",
@@ -378,6 +378,10 @@ export const defaultSiteSettings: SiteSettings = {
     ],
   },
 };
+
+// Normalize legacy brand spelling in display text without rewriting addresses or URLs.
+export const normalizeAirpixBrand = (value: string): string =>
+  value.replace(/(?<![\w@./:-])\b(?:airpix|airplex|aipix)\b(?![\w@/-]|\.[a-z0-9])/gi, "Airpix");
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -401,7 +405,21 @@ export const mergeSiteSettings = (
     return next;
   };
 
-  return merge(current, incoming) as SiteSettings;
+  const merged = merge(current, incoming) as SiteSettings;
+  // Existing installations may still return lowercase branding from the CMS.
+  const normalizeLocalized = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(normalizeLocalized);
+    if (!isObject(value)) return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      key,
+      (key === "en" || key === "gr") && typeof item === "string"
+        ? normalizeAirpixBrand(item)
+        : normalizeLocalized(item),
+    ]));
+  };
+  const normalized = normalizeLocalized(merged) as SiteSettings;
+  normalized.site.title = normalizeAirpixBrand(normalized.site.title || "Airpix");
+  return normalized;
 };
 
 export const getLocalizedText = (

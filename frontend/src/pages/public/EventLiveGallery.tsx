@@ -1419,7 +1419,7 @@ export default function EventLiveGallery() {
                   )}
                 </div>
                 <p className="text-sm font-semibold tracking-tight">
-                  {branding.whiteLabel ? info?.title : "airpix"}
+                  {branding.whiteLabel ? info?.title : "Airpix"}
                 </p>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-2.5 py-0.5 text-xs font-medium text-primary">
                   <span className="relative flex h-1.5 w-1.5">
@@ -2343,7 +2343,7 @@ export default function EventLiveGallery() {
       <footer className="border-t bg-background">
         <div className="mx-auto max-w-[1500px] px-4 py-6 text-sm text-muted-foreground sm:px-6">
           {branding.footerText ||
-            (!branding.whiteLabel ? "Live photo delivery by airpix" : "")}
+            (!branding.whiteLabel ? "Live photo delivery by Airpix" : "")}
           {branding.sponsorText ? (
             <p className="mt-1">{branding.sponsorText}</p>
           ) : null}
