@@ -31,16 +31,16 @@ function matches(path: string, item: DashboardNavItem) {
   );
 }
 
-function Brand({ homeHref, workspace }: Pick<Props, "homeHref" | "workspace">) {
+function Brand({ workspace }: Pick<Props, "workspace">) {
   const { settings } = useSiteSettings();
   const { setOpenMobile } = useSidebar();
   const [failedLogo, setFailedLogo] = useState("");
   const configured = settings.site.logoUrl?.trim() || "";
   const logo = configured && configured !== failedLogo ? configured : "/aipix-icon.jpg";
   return (
-    <Link to={homeHref} onClick={() => setOpenMobile(false)}
+    <Link to="/" onClick={() => setOpenMobile(false)}
       className="flex min-h-12 min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
-      aria-label={workspace + " home"}>
+      aria-label="Airpix homepage">
       <img src={logo}
         alt="Airpix logo"
         onError={() => setFailedLogo(configured)}
@@ -158,7 +158,7 @@ export default function DashboardShell({ children, workspace, homeHref, groups, 
       style={{ "--sidebar-width": "16rem", "--sidebar-width-icon": "3.5rem" } as CSSProperties}>
       <Sidebar collapsible="icon" className="border-sidebar-border">
         <SidebarHeader className="border-b border-sidebar-border px-3 py-2.5 group-data-[collapsible=icon]:px-1">
-          <Brand homeHref={homeHref} workspace={workspace} />
+          <Brand workspace={workspace} />
         </SidebarHeader>
         <DashboardNavigation groups={groups} switchItems={switchItems} />
         <AccountFooter workspace={workspace} />
