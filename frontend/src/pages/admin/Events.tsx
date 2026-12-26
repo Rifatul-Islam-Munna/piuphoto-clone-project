@@ -1,20 +1,12 @@
 import { UploadFileAxios } from "@/lib/direct-upload";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Calendar, ExternalLink, Eye, Loader2, MoreHorizontal, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { Calendar, Loader2, Search, Plus, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -24,28 +16,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { useSearchParams } from "react-router-dom";
+import AdminEventCard from "./AdminEventCard";
 import AdminLayout from "./AdminLayout";
-import { DeleteRequestAxios, GetRequestAxios, PatchRequestAxios, PostRequestAxios } from "@/api-hooks/api-hooks";
+import { DeleteRequestAxios, PatchRequestAxios, PostRequestAxios } from "@/api-hooks/api-hooks";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 
 type EventType = {
@@ -83,26 +63,6 @@ type UsersResponse = {
   data: UserOption[];
 };
 
-type EventCacheStatus = {
-  enabled: boolean;
-  eventId: string;
-  totalPhotos: number;
-  eligiblePhotos: number;
-  ready: number;
-  pending: number;
-  processing: number;
-  failed: number;
-  unsupported: number;
-  unprocessed: number;
-  staleReady: number;
-  remaining: number;
-  progressPercent: number;
-  galleryReady: boolean;
-  failureReasons: Array<{ message: string; count: number }>;
-};
-
-type EventRecacheResponse = { enabled: boolean; queued: number; status: EventCacheStatus };
-
 type EventFormData = {
   title: string;
   description: string;
@@ -119,53 +79,35 @@ const defaultFormData: EventFormData = {
 export default function Events() {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [viewEvent, setViewEvent] = useState<EventType | null>(null);
-  const [formData, setFormData] = useState<EventFormData>(defaultFormData);
+  const [params, setParams] = useSearchParams();
+  const [dialogOpen, setDialogOpen] = useState(params.get("create") === "1");
+  const [formData, setFormData] = useState<EventFormData>(()=>({...defaultFormData,userId:params.get("userId")||""}));
+  useEffect(()=>{if(params.get("create")==="1"){setDialogOpen(true);if(params.get("userId"))setFormData(current=>({...current,userId:params.get("userId")!}));const next=new URLSearchParams(params);next.delete("create");next.delete("userId");setParams(next,{replace:true});}},[params,setParams]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [page, setPage] = useState(1);
-  const [cacheEvent, setCacheEvent] = useState<EventType | null>(null);
-  const [cacheStatus, setCacheStatus] = useState<EventCacheStatus | null>(null);
-  const [cacheStatusLoading, setCacheStatusLoading] = useState(false);
-  const [cacheStatusError, setCacheStatusError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [activeFilter, setActiveFilter] = useState(params.get("active")==="true"?"true":"all");
+  const [publishedFilter, setPublishedFilter] = useState("all");
+  const [userSearch,setUserSearch]=useState("");
+  const filters=new URLSearchParams({page:String(page),limit:"10",isActive:activeFilter,isPublished:publishedFilter});
+  if(search.trim()) filters.set("query",Array.from(search.trim()).map(ch=>[46,42,43,63,94,36,40,41,124,91,93,92].includes(ch.charCodeAt(0))?String.fromCharCode(92)+ch:ch).join(""));
 
   const eventsQuery = useQueryWrapper<EventsResponse>(
-    ["admin-events", page],
-    `/event/get-all?page=${page}&limit=10&isActive=all&isPublished=all`,
+    ["admin-events", page, search, activeFilter, publishedFilter],
+    "/event/get-all?"+filters.toString(),
     { withToken: true, withCredentials: true },
   );
 
   const usersQuery = useQueryWrapper<UsersResponse>(
-    ["admin-users-for-events"],
-    "/user/get-all-admin?limit=100&isActive=all",
-    { withToken: true, withCredentials: true },
+    ["admin-users-for-events",userSearch],
+    "/user/get-all-admin?limit=100&isActive=all"+(userSearch.trim()?"&query="+encodeURIComponent(userSearch.trim()):""),
+    { withToken: true, withCredentials: true, enabled:dialogOpen },
   );
 
+  const selectedUserQuery=useQueryWrapper<UserOption>(["admin-event-user",formData.userId],"/user/get-user-profile-admin?id="+encodeURIComponent(formData.userId),{withToken:true,withCredentials:true,enabled:dialogOpen&&!!formData.userId});
   const refreshEvents = async () => {
     await queryClient.invalidateQueries({ queryKey: ["admin-events"] });
-  };
-
-  const loadCacheStatus = async (eventId: string) => {
-    setCacheStatusLoading(true);
-    setCacheStatusError(null);
-    const [response, error] = await GetRequestAxios<EventCacheStatus>(
-      `/eventImage/admin/${eventId}/cache-status`,
-      { withToken: true, withCredentials: true, redirectOnUnauthorized: false },
-    );
-    setCacheStatusLoading(false);
-    if (error || !response) {
-      setCacheStatusError(error?.message || "Unable to load image cache status");
-      return null;
-    }
-    setCacheStatus(response);
-    return response;
-  };
-
-  const openCacheDialog = (event: EventType) => {
-    setCacheEvent(event);
-    setCacheStatus(null);
-    void loadCacheStatus(event._id);
   };
 
   const uploadImage = async (file: File) => {
@@ -253,6 +195,7 @@ export default function Events() {
       return response;
     },
     onSuccess: refreshEvents,
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const togglePublishedMutation = useMutation({
@@ -269,24 +212,7 @@ export default function Events() {
       return response;
     },
     onSuccess: refreshEvents,
-  });
-
-  const recacheEventMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const [response, error] = await PostRequestAxios<EventRecacheResponse>(
-        `/eventImage/admin/${id}/recache`,
-        {},
-        { withToken: true, withCredentials: true },
-      );
-      if (error || !response) throw new Error(error?.message || "Failed to queue image re-cache");
-      return response;
-    },
-    onSuccess: async (response, eventId) => {
-      if (!response.enabled) toast.error("Imagor caching is disabled in the backend configuration");
-      else toast.success(`Queued ${response.queued} eligible photos for re-caching`);
-      await loadCacheStatus(eventId);
-    },
-    onError: (error: Error) => toast.error(error.message || "Failed to queue image re-cache"),
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -306,219 +232,30 @@ export default function Events() {
   };
 
   const events = eventsQuery.data?.data || [];
-  const users = usersQuery.data?.data || [];
-  const loading = eventsQuery.isLoading || usersQuery.isLoading;
+  const users = Array.from(new Map([...(usersQuery.data?.data||[]),...(selectedUserQuery.data?[selectedUserQuery.data]:[])].map(user=>[user._id,user])).values());
+  const loading = eventsQuery.isLoading;
+  useEffect(()=>{if(eventsQuery.data && page>Math.max(1,eventsQuery.data.totalPages))setPage(Math.max(1,eventsQuery.data.totalPages));},[eventsQuery.data,page]);
 
   return (
     <AdminLayout>
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold">Events</h1>
-            <p className="text-muted-foreground">Admin can view all events and create for any user.</p>
-          </div>
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-2 h-4 w-4" />
-            Create Event
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h1 className="text-2xl font-semibold tracking-tight">Events</h1><p className="mt-1 text-sm text-muted-foreground">{eventsQuery.data?.totalItems ?? 0} matching events</p></div>
+          <Button onClick={() => setDialogOpen(true)}><Plus className="mr-2 size-4"/> Create event</Button>
         </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>All Events</CardTitle>
-            <CardDescription>Every event from every user.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {loading ? (
-              <div className="flex h-32 items-center justify-center">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-              </div>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Title</TableHead>
-                    <TableHead>User</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {events.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={5} className="h-24 text-center">
-                        No events found.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    events.map((event) => (
-                      <TableRow key={event._id}>
-                        <TableCell className="font-medium">{event.title}</TableCell>
-                        <TableCell>{event.userId?.name || event.userId?.email || "-"}</TableCell>
-                        <TableCell>
-                          <div className="flex gap-1">
-                            <Badge variant={event.isActive ? "default" : "secondary"}>
-                              {event.isActive ? "Active" : "Inactive"}
-                            </Badge>
-                            <Badge variant={event.isPublished ? "outline" : "destructive"}>
-                              {event.isPublished ? "Published" : "Draft"}
-                            </Badge>
-                          </div>
-                        </TableCell>
-                        <TableCell>{new Date(event.createdAt).toLocaleDateString()}</TableCell>
-                        <TableCell className="text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                                <MoreHorizontal className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem asChild>
-                                <a
-                                  href={`${window.location.origin}${window.location.pathname}#/event/${encodeURIComponent(event._id)}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                >
-                                  <ExternalLink className="mr-2 h-4 w-4" />
-                                  Open event
-                                </a>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => openCacheDialog(event)}>
-                                <RefreshCw className="mr-2 h-4 w-4" />
-                                Image cache / Re-cache
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => setViewEvent(event)}>
-                                <Eye className="mr-2 h-4 w-4" />
-                                View
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => toggleActiveMutation.mutate(event._id)}>
-                                {event.isActive ? "Deactivate" : "Activate"}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => togglePublishedMutation.mutate(event._id)}>
-                                {event.isPublished ? "Unpublish" : "Publish"}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                className="text-red-600 focus:text-red-600"
-                                onClick={() => deleteEventMutation.mutate(event._id)}
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            )}
-            {eventsQuery.data && eventsQuery.data.totalPages > 1 ? (
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage((value) => Math.max(1, value - 1))}
-                  disabled={!eventsQuery.data.hasPreviousPage}
-                >
-                  Previous
-                </Button>
-                <span className="text-sm text-muted-foreground">
-                  Page {eventsQuery.data.page} of {eventsQuery.data.totalPages}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage((value) => value + 1)}
-                  disabled={!eventsQuery.data.hasNextPage}
-                >
-                  Next
-                </Button>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-
-        <Dialog
-          open={!!cacheEvent}
-          onOpenChange={(open) => {
-            if (!open && !recacheEventMutation.isPending) {
-              setCacheEvent(null);
-              setCacheStatus(null);
-              setCacheStatusError(null);
-            }
-          }}
-        >
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>Image cache — {cacheEvent?.title}</DialogTitle>
-              <DialogDescription>Check Cloudflare R2 cache progress or queue every eligible photo for re-caching. Original uploads are not changed.</DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4 py-2">
-              {cacheStatusLoading ? (
-                <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" /> Loading cache status...
-                </div>
-              ) : cacheStatusError ? (
-                <p className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{cacheStatusError}</p>
-              ) : cacheStatus ? (
-                <>
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="font-medium">R2-ready photos</span>
-                    <span className="font-semibold tabular-nums">{cacheStatus.ready} / {cacheStatus.eligiblePhotos}</span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${cacheStatus.progressPercent}%` }} />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { label: "Ready", value: cacheStatus.ready, color: "text-emerald-600" },
-                      { label: "Pending", value: cacheStatus.pending + cacheStatus.unprocessed, color: "text-muted-foreground" },
-                      { label: "Processing", value: cacheStatus.processing, color: "text-blue-600" },
-                      { label: "Failed", value: cacheStatus.failed, color: "text-destructive" },
-                      { label: "Unsupported", value: cacheStatus.unsupported, color: "text-amber-600" },
-                      { label: "Total photos", value: cacheStatus.totalPhotos, color: "text-foreground" },
-                    ].map((item) => (
-                      <div key={item.label} className="rounded-md border p-3">
-                        <p className="text-xs text-muted-foreground">{item.label}</p>
-                        <p className={`mt-1 text-lg font-semibold tabular-nums ${item.color}`}>{item.value}</p>
-                      </div>
-                    ))}
-                  </div>
-                  {cacheStatus.eligiblePhotos === 0 ? (
-                    <p className="rounded-md bg-amber-500/10 p-3 text-sm text-amber-700">No photos match the backend Imagor source rules. Check the original image URLs and STORAGE_PUBLIC_URL before re-caching.</p>
-                  ) : null}
-                  {cacheStatus.failureReasons.length > 0 ? (
-                    <div className="space-y-2">
-                      <p className="text-sm font-medium">Failure reasons</p>
-                      <div className="max-h-36 space-y-2 overflow-y-auto">
-                        {cacheStatus.failureReasons.map((reason) => (
-                          <div key={reason.message} className="flex items-start justify-between gap-3 rounded-md bg-muted/60 p-2 text-xs">
-                            <span className="break-words">{reason.message}</span>
-                            <Badge variant="secondary" className="shrink-0">{reason.count}</Badge>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                  <p className="text-xs text-muted-foreground">{cacheStatus.galleryReady ? "All cacheable photos are processed. Check Unsupported for photos excluded from R2 caching." : `${cacheStatus.remaining} photos are not cached yet. Ready photos already use direct R2; failed free photos use their original URLs.`}</p>
-                </>
-              ) : null}
-            </div>
-            <DialogFooter className="gap-2 sm:gap-2">
-              <Button type="button" variant="outline" onClick={() => cacheEvent && void loadCacheStatus(cacheEvent._id)} disabled={!cacheEvent || cacheStatusLoading || recacheEventMutation.isPending}>Refresh status</Button>
-              <Button type="button" onClick={() => cacheEvent && recacheEventMutation.mutate(cacheEvent._id)} disabled={!cacheEvent || !cacheStatus?.enabled || !cacheStatus.eligiblePhotos || recacheEventMutation.isPending || cacheStatusLoading}>
-                {recacheEventMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-                Re-cache images
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3">
+          <div className="relative min-w-[180px] flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"/><Input aria-label="Search events" value={search} onChange={(e)=>{setSearch(e.target.value);setPage(1);}} placeholder="Search event names or descriptions" className="pl-9"/></div>
+          <Select value={activeFilter} onValueChange={(value)=>{setActiveFilter(value);setPage(1);}}><SelectTrigger className="w-[135px]"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All activity</SelectItem><SelectItem value="true">Active</SelectItem><SelectItem value="false">Inactive</SelectItem></SelectContent></Select>
+          <Select value={publishedFilter} onValueChange={(value)=>{setPublishedFilter(value);setPage(1);}}><SelectTrigger className="w-[150px]"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All publication</SelectItem><SelectItem value="true">Published</SelectItem><SelectItem value="false">Draft</SelectItem></SelectContent></Select>
+          {(search||activeFilter!=="all"||publishedFilter!=="all")&&<Button size="sm" variant="ghost" onClick={()=>{setSearch("");setActiveFilter("all");setPublishedFilter("all");setPage(1);}}>Clear</Button>}
+        </div>
+        {loading ? <div className="grid gap-4 md:grid-cols-2">{[1,2,3,4].map(n=><div key={n} className="overflow-hidden rounded-2xl border bg-card"><div className="aspect-[16/7] animate-pulse bg-muted"/><div className="h-36 animate-pulse bg-muted/40"/></div>)}</div> : eventsQuery.isError ? <div className="rounded-xl border bg-card p-10 text-center"><p>Could not load events.</p><Button variant="outline" className="mt-3" onClick={()=>eventsQuery.refetch()}>Retry</Button></div> : !events.length ? <div className="rounded-2xl border border-dashed bg-card p-12 text-center"><Calendar className="mx-auto mb-3 size-10 text-primary"/><h2 className="font-semibold">No matching events</h2><p className="text-sm text-muted-foreground">Try changing filters or create an event.</p></div> : <div className="grid gap-5 md:grid-cols-2">
+          {events.map(event=><AdminEventCard key={event._id} event={event} busy={toggleActiveMutation.isPending||togglePublishedMutation.isPending||deleteEventMutation.isPending} onActive={()=>toggleActiveMutation.mutate(event._id)} onPublish={()=>togglePublishedMutation.mutate(event._id)} onDelete={()=>{if(confirm("Permanently delete "+event.title+"? This cannot be undone."))deleteEventMutation.mutate(event._id);}}/>)}
+        </div>}
+        {!!eventsQuery.data && eventsQuery.data.totalPages>1&&<div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-muted-foreground">Page {eventsQuery.data.page} of {eventsQuery.data.totalPages}</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={!eventsQuery.data.hasPreviousPage} onClick={()=>setPage(p=>Math.max(1,p-1))}>Previous</Button><Button size="sm" variant="outline" disabled={!eventsQuery.data.hasNextPage} onClick={()=>setPage(p=>p+1)}>Next</Button></div></div>}
 
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Create Event</DialogTitle>
               <DialogDescription>Create event for any user.</DialogDescription>
@@ -526,6 +263,8 @@ export default function Events() {
             <div className="grid gap-4 py-4">
               <div className="space-y-2">
                 <Label>User</Label>
+                <Input placeholder="Search users by name" aria-label="Search event owner" value={userSearch} onChange={e=>setUserSearch(e.target.value)}/>
+                {usersQuery.isFetching&&<p className="text-xs text-muted-foreground">Searching users…</p>}
                 <Select value={formData.userId} onValueChange={(value) => setFormData({ ...formData, userId: value })}>
                   <SelectTrigger>
                     <SelectValue placeholder="Select user" />
@@ -602,20 +341,6 @@ export default function Events() {
           </DialogContent>
         </Dialog>
 
-        <Dialog open={!!viewEvent} onOpenChange={(open) => !open && setViewEvent(null)}>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>{viewEvent?.title}</DialogTitle>
-              <DialogDescription>{viewEvent?.userId?.name || viewEvent?.userId?.email}</DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4">
-              {viewEvent?.image?.url && (
-                <img src={viewEvent.image.url} alt={viewEvent.title} className="h-64 w-full rounded-lg object-cover" />
-              )}
-              <p className="text-sm text-muted-foreground">{viewEvent?.description || "No description"}</p>
-            </div>
-          </DialogContent>
-        </Dialog>
       </div>
     </AdminLayout>
   );

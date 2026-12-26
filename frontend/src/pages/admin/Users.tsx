@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Loader2, Search, MoreHorizontal, UserCog, CreditCard } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2, Search, MoreHorizontal, UserCog, CreditCard, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,6 +36,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Link, useSearchParams } from "react-router-dom";
 import AdminLayout from "./AdminLayout";
 import {
   PatchRequestAxios,
@@ -118,24 +119,28 @@ const roleColors: Record<UserType, string> = {
 
 export default function Users() {
   const queryClient = useQueryClient();
+  const [params,setParams]=useSearchParams();
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(params.get("q")||"");
+  const [activeFilter,setActiveFilter]=useState("all");
   const [genderFilter, setGenderFilter] = useState("all");
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(params.get("create")==="1");
+  useEffect(()=>{if(params.get("create")==="1"){setDialogOpen(true);const next=new URLSearchParams(params);next.delete("create");setParams(next,{replace:true});}},[params,setParams]);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [formData, setFormData] = useState<UserFormData>(defaultFormData);
   const [planDialogOpen, setPlanDialogOpen] = useState(false);
   const [selectedUserForPlan, setSelectedUserForPlan] = useState<User | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
 
-  const { data: usersData, isLoading } = useQuery({
-    queryKey: ["users", page, search, genderFilter],
+  const { data: usersData, isLoading, isError, refetch } = useQuery({
+    queryKey: ["users", page, search, genderFilter, activeFilter],
     queryFn: async () => {
       const params = new URLSearchParams();
       params.append("page", page.toString());
       params.append("limit", "10");
       if (search) params.append("query", search);
       if (genderFilter !== "all") params.append("gender", genderFilter);
+      params.append("isActive",activeFilter);
       return GetRequestNormal<UsersResponse>(
         `/user/get-all-admin?${params.toString()}`,
         0,
@@ -330,16 +335,18 @@ export default function Users() {
 
   const handleAssignPlan = () => {
     if (!selectedUserForPlan || !selectedPlanId) return;
+    if(selectedUserForPlan.isSubscriber && !confirm("Assign this plan to "+selectedUserForPlan.name+"? This may change their current subscription.")) return;
     assignPlanMutation.mutate({ userId: selectedUserForPlan._id, planId: selectedPlanId });
   };
 
+  useEffect(()=>{if(usersData&&page>Math.max(1,usersData.totalPages))setPage(Math.max(1,usersData.totalPages));},[usersData,page]);
   return (
     <AdminLayout>
       <div className="space-y-6">
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold">Users</h1>
-            <p className="text-muted-foreground">Manage users and their roles.</p>
+            <p className="text-sm text-muted-foreground">{usersData?.totalItems ?? 0} matching users</p>
           </div>
           <Button onClick={() => handleOpenDialog()}>
             <Plus className="mr-2 h-4 w-4" />
@@ -348,26 +355,27 @@ export default function Users() {
         </div>
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 items-center gap-2">
+          <div className="flex flex-1 flex-wrap items-center gap-2 rounded-xl border bg-card p-3">
             <div className="relative flex-1 max-w-sm">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search users..."
                 className="pl-9"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {setSearch(e.target.value);setPage(1);}}
               />
             </div>
-            <Select value={genderFilter} onValueChange={setGenderFilter}>
+            <Select value={genderFilter} onValueChange={value=>{setGenderFilter(value);setPage(1);}}>
               <SelectTrigger className="w-32">
                 <SelectValue placeholder="Gender" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All</SelectItem>
+                <SelectItem value="all">All genders</SelectItem>
                 <SelectItem value="male">Male</SelectItem>
                 <SelectItem value="female">Female</SelectItem>
               </SelectContent>
             </Select>
+            <Select value={activeFilter} onValueChange={value=>{setActiveFilter(value);setPage(1);}}><SelectTrigger className="w-32"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="true">Active</SelectItem><SelectItem value="false">Inactive</SelectItem></SelectContent></Select>
           </div>
         </div>
 
@@ -375,109 +383,20 @@ export default function Users() {
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
-        ) : (
+        ) : isError ? <div className="rounded-xl border bg-card p-8 text-center"><p>Could not load users.</p><Button className="mt-3" variant="outline" onClick={()=>refetch()}>Retry</Button></div> : (
           <>
-            <div className="rounded-md border">
+            <div className="overflow-hidden rounded-xl border bg-card">
               <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Gender</TableHead>
-                    <TableHead>Age</TableHead>
-                    <TableHead>Plan</TableHead>
-                    <TableHead>Credits</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
+                <TableHeader><TableRow><TableHead>User</TableHead><TableHead>Role</TableHead><TableHead>Plan & credits</TableHead><TableHead>Status</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader>
                 <TableBody>
-                  {usersData?.data?.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={9} className="h-24 text-center">
-                        No users found.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    usersData?.data?.map((user) => (
-                      <TableRow key={user._id}>
-                        <TableCell className="font-medium">{user.name}</TableCell>
-                        <TableCell>{user.email || "-"}</TableCell>
-                        <TableCell>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Badge className={`cursor-pointer ${roleColors[user.role as UserType]}`}>
-                                {roleLabels[user.role as UserType]}
-                              </Badge>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent>
-                              {Object.entries(roleLabels).map(([value, label]) => (
-                                <DropdownMenuItem
-                                  key={value}
-                                  onClick={() => changeRoleMutation.mutate({ id: user._id, role: value as UserType })}
-                                  disabled={user.role === value}
-                                >
-                                  {label}
-                                </DropdownMenuItem>
-                              ))}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                        <TableCell>{user.gender || "-"}</TableCell>
-                        <TableCell>{user.age || "-"}</TableCell>
-                        <TableCell>
-                          {user.isSubscriber && user.subscriptionPlanId ? (
-                            <Badge variant="outline" className="bg-green-50">
-                              {user.subscriptionPlanId.title}
-                            </Badge>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-muted-foreground hover:text-primary"
-                              onClick={() => handleOpenPlanDialog(user)}
-                            >
-                              <CreditCard className="mr-1.5 h-3.5 w-3.5" />
-                              Assign Plan
-                            </Button>
-                          )}
-                        </TableCell>
-                        <TableCell>{user.credits || 0}</TableCell>
-                        <TableCell>
-                          <Badge variant={user.isActive ? "default" : "secondary"}>
-                            {user.isActive ? "Active" : "Inactive"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                                <MoreHorizontal className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onClick={() => handleOpenDialog(user)}>
-                                <Pencil className="mr-2 h-4 w-4" />
-                                Edit
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => toggleActiveMutation.mutate(user._id)}>
-                                <UserCog className="mr-2 h-4 w-4" />
-                                Toggle Active
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => handleDelete(user._id)}
-                                className="text-red-600 focus:text-red-600"
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
+                  {usersData?.data?.length === 0 ? <TableRow><TableCell colSpan={5} className="h-24 text-center">No users found.</TableCell></TableRow> :
+                    usersData?.data?.map(user => <TableRow key={user._id}>
+                      <TableCell className="min-w-[200px]"><div className="flex items-center gap-3"><span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 font-semibold text-primary">{(user.name||"?").trim().slice(0,1).toUpperCase()}</span><div className="min-w-0"><p className="font-semibold">{user.name}</p><p className="text-xs text-muted-foreground break-all">{user.email||user.phone||"—"}</p><p className="text-xs text-muted-foreground">{[user.gender,user.age?user.age+" years":null].filter(Boolean).join(" · ")}</p></div></div></TableCell>
+                      <TableCell><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="h-auto p-0"><Badge className={roleColors[user.role as UserType]}>{roleLabels[user.role as UserType] || user.role}</Badge><ChevronDown className="ml-1 size-3 text-muted-foreground"/></Button></DropdownMenuTrigger><DropdownMenuContent>{Object.entries(roleLabels).map(([value,label])=><DropdownMenuItem key={value} onClick={()=>{if(confirm("Change "+user.name+"'s role to "+label+"?"))changeRoleMutation.mutate({id:user._id,role:value as UserType});}} disabled={user.role===value}>{label}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu></TableCell>
+                      <TableCell><div className="space-y-1"><p className="text-sm font-medium">{user.isSubscriber&&user.subscriptionPlanId?.title?user.subscriptionPlanId.title:"No active plan"}</p><p className="text-xs text-muted-foreground">{user.credits||0} credits</p></div></TableCell>
+                      <TableCell><Badge variant={user.isActive?"default":"secondary"}>{user.isActive?"Active":"Inactive"}</Badge></TableCell>
+                      <TableCell className="min-w-[280px]"><div className="flex flex-wrap items-center gap-1.5"><Button variant="outline" size="sm" onClick={()=>handleOpenDialog(user)}><Pencil className="mr-1.5 size-3.5"/>Edit</Button><Button variant="outline" size="sm" onClick={()=>handleOpenPlanDialog(user)}><CreditCard className="mr-1.5 size-3.5"/>Plan</Button><Button variant="ghost" size="sm" asChild><Link to={"/admin/events?create=1&userId="+encodeURIComponent(user._id)}><Plus className="mr-1 size-3.5"/>Event</Link></Button><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-8" aria-label={"More actions for "+user.name}><MoreHorizontal className="size-4"/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>toggleActiveMutation.mutate(user._id)}><UserCog className="mr-2 size-4"/>{user.isActive?"Deactivate":"Activate"}</DropdownMenuItem><DropdownMenuItem className="text-destructive" onClick={()=>handleDelete(user._id)}><Trash2 className="mr-2 size-4"/>Delete</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div></TableCell>
+                    </TableRow>)}
                 </TableBody>
               </Table>
             </div>
@@ -509,7 +428,7 @@ export default function Users() {
         )}
 
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent className="max-w-2xl">
+          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editingUser ? "Edit User" : "Create User"}</DialogTitle>
               <DialogDescription>

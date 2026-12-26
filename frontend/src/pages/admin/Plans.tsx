@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, Check, Star, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useSearchParams } from "react-router-dom";
 import AdminLayout from "./AdminLayout";
 import { featureMapping, limitMapping, getFeatureDescription, getLimitDescription } from "@/lib/constants/features";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
@@ -95,14 +96,17 @@ const defaultFormData: PlanFormData = {
 
 export default function Plans() {
   const queryClient = useQueryClient();
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [params,setParams]=useSearchParams();
+  const [dialogOpen, setDialogOpen] = useState(params.get("create")==="1");
+  useEffect(()=>{if(params.get("create")==="1"){setDialogOpen(true);const next=new URLSearchParams(params);next.delete("create");setParams(next,{replace:true});}},[params,setParams]);
   const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
   const [formData, setFormData] = useState<PlanFormData>(defaultFormData);
   const [page, setPage] = useState(1);
+  const [activeFilter,setActiveFilter]=useState(params.get("active")==="true"?"true":"all");
 
   const plansQuery = useQueryWrapper<SubscriptionPlanResponse>(
-    ["subscription-plans", page],
-    `/subscription-plan/get-all?page=${page}&limit=6&isActive=all`,
+    ["subscription-plans", page, activeFilter],
+    `/subscription-plan/get-all?page=${page}&limit=6&isActive=${activeFilter}`,
     {
       withToken: true,
       withCredentials: true,
@@ -305,12 +309,13 @@ export default function Plans() {
           </Button>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3"><p className="text-sm text-muted-foreground">{plansQuery.data?.totalItems ?? 0} matching records</p><Select value={activeFilter} onValueChange={value=>{setActiveFilter(value);setPage(1);}}><SelectTrigger className="w-36"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="true">Active</SelectItem><SelectItem value="false">Inactive</SelectItem></SelectContent></Select></div>
         {loading ? (
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
-        ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        ) : plansQuery.isError ? <div className="rounded-xl border bg-card p-8 text-center"><p>Could not load records.</p><Button className="mt-3" variant="outline" onClick={()=>plansQuery.refetch()}>Retry</Button></div> : !plansQuery.data?.data.length ? <div className="rounded-xl border border-dashed bg-card p-10 text-center text-sm text-muted-foreground">No plans yet. Create a subscription plan to get started.</div> : (
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {plans.map((plan) => (
               <Card key={plan._id} className={plan.isPopular ? "border-primary" : ""}>
                 <CardHeader className="relative">

@@ -2,6 +2,7 @@ import { UploadFileAxios } from "@/lib/direct-upload";
 import { ChangeEvent, Dispatch, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, Loader2, Save, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { useSearchParams } from "react-router-dom";
 import AdminLayout from "./AdminLayout";
 import { Button } from "@/components/ui/button";
 import {
@@ -207,6 +208,9 @@ const ImageField = ({ label, value, onChange, onUpload }: ImageFieldProps) => {
 
 export default function AdminSettings() {
   const queryClient = useQueryClient();
+  const [params,setParams]=useSearchParams();
+  const sections=[{key:"security",label:"Account security"},{key:"brand",label:"Brand & navbar"},{key:"home",label:"Homepage"},{key:"workflow",label:"Product features"},{key:"marketing",label:"Marketing content"},{key:"legal",label:"Footer & policies"}];
+  const section=sections.some(item=>item.key===params.get("section"))?params.get("section")!:"security";
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
@@ -216,7 +220,7 @@ export default function AdminSettings() {
   const initialized = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const { data, isLoading } = useQueryWrapper<SiteSettingsResponse>(
+  const { data, isLoading, isError, refetch } = useQueryWrapper<SiteSettingsResponse>(
     ["admin-site-settings"],
     "/settings/admin",
     { withToken: true, withCredentials: true },
@@ -296,10 +300,11 @@ export default function AdminSettings() {
       <div className="mx-auto max-w-6xl space-y-6">
         <div>
           <h1 className="text-2xl font-bold">Settings</h1>
-          <p className="text-muted-foreground">Manage admin security plus bilingual website content.</p>
+          <p className="text-sm text-muted-foreground">Manage account security and website content. Language fields remain editable in English and Greek.</p>
         </div>
 
-        <Card>
+        <nav aria-label="Settings sections" className="flex flex-wrap gap-1.5 rounded-xl border bg-card p-2">{sections.map(item=><Button key={item.key} variant={section===item.key?"secondary":"ghost"} size="sm" aria-pressed={section===item.key} onClick={()=>setParams({section:item.key})}>{item.label}</Button>)}</nav>
+        <Card className={section==="security"?"":"hidden"}>
           <CardHeader>
             <CardTitle>Change Password</CardTitle>
             <CardDescription>Update password for current admin account.</CardDescription>
@@ -332,9 +337,9 @@ export default function AdminSettings() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className={section==="security"?"hidden":""}>
           <CardHeader>
-            <CardTitle>Website Content</CardTitle>
+            <CardTitle>{sections.find(item=>item.key===section)?.label}</CardTitle>
             <CardDescription>
               Home page text uses EN and GR. Pricing section and addon cards stay unchanged.
             </CardDescription>
@@ -344,9 +349,9 @@ export default function AdminSettings() {
               <div className="flex justify-center py-8">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
-            ) : (
+            ) : isError && !initialized.current ? <div className="space-y-3"><p className="text-sm text-destructive">Could not load website settings. Retry before editing.</p><Button variant="outline" onClick={()=>refetch()}>Retry</Button></div> : (
               <>
-                <div className="space-y-4">
+                <div className={section==="brand"?"space-y-4":"hidden"}>
                   <SectionTitle title="Site" description="Navbar brand, site title, favicon source." />
                   <div className="grid gap-4 md:grid-cols-[1fr_auto]">
                     <div className="space-y-2">
@@ -388,7 +393,7 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="brand"?"space-y-4":"hidden"}>
                   <SectionTitle title="Navbar" description="One line per item: label EN | label GR | href" />
                   <Textarea
                     rows={8}
@@ -427,7 +432,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="home"?"space-y-4":"hidden"}>
                   <SectionTitle title="Hero" description="Main top section." />
                   <LocalizedInput
                     label="Title suffix"
@@ -460,7 +465,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="home"?"space-y-4":"hidden"}>
                   <SectionTitle title="Product Showcase Image" description="Main product/mockup image below hero." />
                   <ImageField
                     label="Showcase image"
@@ -474,7 +479,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="home"?"space-y-4":"hidden"}>
                   <SectionTitle title="Features Grid" description="Four cards. Keep variants as yellow, blue, purple, pink." />
                   {featureCards.map((feature, index) => (
                     <div key={index} className="rounded-lg border p-4 space-y-4">
@@ -516,7 +521,7 @@ export default function AdminSettings() {
                   ))}
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="workflow"?"space-y-4":"hidden"}>
                   <SectionTitle title="Fly Photos" description="Mid page promo section." />
                   <LocalizedInput
                     label="Heading"
@@ -554,7 +559,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="workflow"?"space-y-4":"hidden"}>
                   <SectionTitle title="Event Streaming" description="Chips and bullet lines use separate EN / GR line lists." />
                   <LocalizedInput
                     label="Heading"
@@ -626,7 +631,7 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="workflow"?"space-y-4":"hidden"}>
                   <SectionTitle title="API Section" description="API section text and bullets." />
                   <LocalizedInput
                     label="Heading"
@@ -683,7 +688,7 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="workflow"?"space-y-4":"hidden"}>
                   <SectionTitle title="Connection Section" description="Wired / wireless cards." />
                   <LocalizedInput
                     label="Heading"
@@ -746,7 +751,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="marketing"?"space-y-4":"hidden"}>
                   <SectionTitle title="Trusted Brands" description="Heading plus one brand name per line." />
                   <LocalizedInput
                     label="Heading"
@@ -767,7 +772,7 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="marketing"?"space-y-4":"hidden"}>
                   <SectionTitle title="Case Study" description="Quote card content." />
                   <LocalizedTextarea
                     label="Quote"
@@ -814,7 +819,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="marketing"?"space-y-4":"hidden"}>
                   <SectionTitle title="Newsroom" description="Three cards. Dates stay plain text." />
                   <LocalizedInput
                     label="Heading"
@@ -877,7 +882,7 @@ export default function AdminSettings() {
                   ))}
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="marketing"?"space-y-4":"hidden"}>
                   <SectionTitle title="Final CTA" description="Bottom call-to-action section." />
                   <LocalizedInput
                     label="Heading"
@@ -909,7 +914,7 @@ export default function AdminSettings() {
                   />
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="legal"?"space-y-4":"hidden"}>
                   <SectionTitle title="Footer" description="Links use one line: label EN | label GR | href" />
                   <LocalizedTextarea
                     label="Description"
@@ -989,7 +994,7 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className={section==="legal"?"space-y-4":"hidden"}>
                   <SectionTitle title="Policy Pages" description="One line = one paragraph. Admin controls Privacy Policy and Terms and Conditions here." />
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
@@ -1037,8 +1042,9 @@ export default function AdminSettings() {
                   </div>
                 </div>
 
-                <div className="flex justify-end">
-                  <Button onClick={saveSettings} disabled={savingSettings}>
+                <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
+                  <p className="text-xs text-muted-foreground">Save all website changes, including other sections.</p>
+                  <Button onClick={saveSettings} disabled={savingSettings||!initialized.current}>
                     {savingSettings ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
                     Save Website Settings
                   </Button>

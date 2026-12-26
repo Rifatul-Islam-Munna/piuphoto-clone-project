@@ -1,6 +1,6 @@
 import { UploadFileAxios } from "@/lib/direct-upload";
-import { useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
   Camera,
@@ -16,6 +16,7 @@ import {
   Plus,
   QrCode,
   Radio,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -68,6 +69,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import EventProjectCard from "./EventProjectCard";
+import { cn } from "@/lib/utils";
 import PlannerLayout from "../planner/PlannerLayout";
 import EventTeamDialog from "../planner/EventTeamDialog";
 import PendingTeamInvitations from "../planner/PendingTeamInvitations";
@@ -108,6 +111,7 @@ type EventType = {
   title: string;
   description?: string;
   image?: { url?: string };
+  photosCount?: number;
   isPublished: boolean;
   isActive: boolean;
   autoEnhanceImages?: boolean;
@@ -190,11 +194,33 @@ export default function UserDashboard() {
   const [page, setPage] = useState(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: eventsData, isLoading } = useQueryWrapper<EventsResponse>(
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [columns, setColumns] = useState(2);
+  const filtering = Boolean(search.trim() || statusFilter !== "all" || fromDate || toDate);
+  const { data: eventsData, isLoading, isError: eventsError, refetch: refetchEvents } = useQueryWrapper<EventsResponse>(
     ["events", page],
     `/event/my-events?workspace=planner&page=${page}&limit=10`,
-    { withToken: true, withCredentials: true },
+    { withToken: true, withCredentials: true, enabled: !filtering },
   );
+  const filteredQuery = useQuery({
+    queryKey: ["events", "all-for-filter"],
+    enabled: filtering,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const rows: EventType[] = [];
+      let page = 1;
+      while (true) {
+        const [response, error] = await GetRequestAxios<EventsResponse>(`/event/my-events?workspace=planner&page=${page}&limit=100`, { withToken: true, withCredentials: true });
+        if (error || !response) throw new Error(error?.message || "Failed to load events");
+        rows.push(...response.data);
+        if (!response.hasNextPage || !response.data.length) return rows;
+        page++;
+      }
+    },
+  });
 
   const photographersQuery = useQueryWrapper<UserListResponse>(
     ["photographers-for-invite"],
@@ -216,8 +242,9 @@ export default function UserDashboard() {
     return { url: response.url };
   };
 
-  const createEvent = async (data: EventFormData) => {
+  const createEvent = async (data: EventFormData, draft = false) => {
     const eventData = {
+      ...(draft ? { isPublished: false } : {}),
       title: data.title,
       description: data.description,
       autoEnhanceImages: data.autoEnhanceImages,
@@ -602,16 +629,6 @@ export default function UserDashboard() {
     setFaceQrDataUrl(null);
 
     try {
-      const [, settingsError] = await PatchRequestAxios(
-        "/gallery-access/settings",
-        { eventId: event._id, faceSearchEnabled: true },
-        { withToken: true, withCredentials: true },
-      );
-      if (settingsError) {
-        throw new Error(
-          settingsError.message || "Could not enable face search",
-        );
-      }
       const options = {
         width: 720,
         margin: 2,
@@ -659,17 +676,30 @@ export default function UserDashboard() {
   };
 
   const myEvents = eventsData?.data || [];
-  const subscription = eventsData?.subscription;
-  const activeEvents = myEvents.filter((event) => event.isActive).length;
-  const totalEvents = myEvents.length;
-  const pendingInvites = myEvents.reduce(
-    (total, event) => total + (event.inviteSummary?.pendingInvites || 0),
-    0,
-  );
-  const acceptedInvites = myEvents.reduce(
-    (total, event) => total + (event.inviteSummary?.acceptedInvites || 0),
-    0,
-  );
+  const matchingEvents = filtering ? (filteredQuery.data || []).filter(event => {
+    const date = new Date(event.createdAt);
+    const dateKey = Number.isNaN(date.getTime()) ? "" : [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+    return event.title.toLowerCase().includes(search.trim().toLowerCase()) &&
+      (statusFilter === "all" || (statusFilter === "published" && event.isPublished) || (statusFilter === "draft" && !event.isPublished) || (statusFilter === "active" && event.isActive) || (statusFilter === "inactive" && !event.isActive)) &&
+      (!fromDate || dateKey >= fromDate) && (!toDate || dateKey <= toDate);
+  }) : myEvents;
+  const totalPages = Math.max(1, filtering ? Math.ceil(matchingEvents.length / 10) : eventsData?.totalPages || 1);
+  useEffect(() => { if (page > totalPages && !(filtering ? filteredQuery.isLoading : isLoading)) setPage(totalPages); }, [page, totalPages, filtering, filteredQuery.isLoading, isLoading]);
+  const visibleEvents = filtering ? matchingEvents.slice((page - 1) * 10, page * 10) : myEvents;
+  const openEditEvent = (event: EventType) => {
+    setEditingEvent(event);
+    setFormData({ title: event.title, description: event.description || "", image: event.image, autoEnhanceImages: Boolean(event.autoEnhanceImages), autoPublishImages: event.autoPublishImages !== false, requireReview: event.requireReview === true });
+    setImagePreview(event.image?.url || null);
+    setDialogOpen(true);
+  };
+  const duplicateMutation = useMutation({
+    mutationFn: (event: EventType) => createEvent({
+      title: event.title + " (copy)", description: event.description || "", image: event.image,
+      autoEnhanceImages: Boolean(event.autoEnhanceImages), autoPublishImages: event.autoPublishImages !== false, requireReview: event.requireReview === true,
+    }, true),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["events"] }); setPage(1); toast.success("Event duplicated"); },
+    onError: (error: Error) => toast.error(error.message || "Could not duplicate event"),
+  });
 
   const selectedInviteEvent =
     myEvents.find((event) => event._id === inviteEventId) || null;
@@ -690,312 +720,23 @@ export default function UserDashboard() {
     <PlannerLayout>
       <div className="space-y-6">
         <PendingTeamInvitations />
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold">Dashboard</h1>
-            <p className="text-muted-foreground">
-              Manage events, team, categories, and real-time delivery.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div><h1 className="text-2xl font-semibold tracking-tight">My events</h1><p className="mt-1 text-sm text-muted-foreground">{filtering ? matchingEvents.length : eventsData?.totalItems ?? 0} events in your workspace</p></div>
+          <Button onClick={() => setDialogOpen(true)} className="gap-2"><Plus className="size-4" /> Create event</Button>
+        </div>
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
+          <div className="min-w-[180px] flex-1"><Label htmlFor="event-search" className="sr-only">Search events</Label><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input id="event-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} placeholder="Search events..." className="pl-9" /></div></div>
+          <Select value={statusFilter} onValueChange={value => { setStatusFilter(value); setPage(1); }}><SelectTrigger className="w-[150px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="draft">Draft</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="inactive">Inactive</SelectItem></SelectContent></Select>
+          <div className="flex flex-wrap items-center gap-2"><Input aria-label="Created from" type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setPage(1); }} className="w-[145px]" /><span className="text-xs text-muted-foreground">to</span><Input aria-label="Created to" type="date" value={toDate} onChange={e => { setToDate(e.target.value); setPage(1); }} className="w-[145px]" /></div>
+          {(search || statusFilter !== "all" || fromDate || toDate) && <Button variant="ghost" onClick={() => { setSearch(""); setStatusFilter("all"); setFromDate(""); setToDate(""); setPage(1); }}>Clear</Button>}
+          <div className="ml-auto hidden gap-1 rounded-lg border p-1 lg:flex">{[1, 2, 3].map(value => <Button key={value} variant={columns === value ? "secondary" : "ghost"} size="sm" aria-label={value + " columns"} aria-pressed={columns === value} onClick={() => setColumns(value)} className="h-7 px-2">{value}</Button>)}</div>
+        </div>
+        {(filtering ? filteredQuery.isLoading : isLoading) ? <div className="grid gap-5 sm:grid-cols-2">{[1, 2, 3, 4].map(value => <div key={value} className="overflow-hidden rounded-2xl border bg-card"><div className="aspect-[16/8] animate-pulse bg-muted" /><div className="h-44 animate-pulse bg-muted/40" /></div>)}</div> : (filtering ? filteredQuery.isError : eventsError) ? <div className="rounded-xl border bg-card p-10 text-center"><p className="font-medium">Could not load events</p><Button variant="outline" className="mt-3" onClick={() => filtering ? filteredQuery.refetch() : refetchEvents()}>Retry</Button></div> : visibleEvents.length === 0 ? <div className="flex flex-col items-center rounded-2xl border border-dashed bg-card px-4 py-16 text-center"><Calendar className="mb-4 size-10 text-primary/70" /><h2 className="text-lg font-semibold">{filtering ? "No matching events" : "No events yet"}</h2><p className="mt-1 text-sm text-muted-foreground">{filtering ? "Try changing your filters." : "Create an event to start managing your photos."}</p>{!filtering && <Button className="mt-4" onClick={() => setDialogOpen(true)}><Plus className="mr-2 size-4" /> Create event</Button>}</div> : <>
+          <div className={cn("grid gap-5", columns === 1 ? "grid-cols-1 max-w-3xl" : columns === 3 ? "grid-cols-1 md:grid-cols-2 2xl:grid-cols-3" : "grid-cols-1 md:grid-cols-2")}>
+            {visibleEvents.map(event => <EventProjectCard key={event._id} event={event} onShare={() => void handleGenerateQrCode(event)} onCopy={() => { if (confirm('Duplicate "' + event.title + '" as a new event? Photos and team members will not be copied.')) duplicateMutation.mutate(event); }} copying={duplicateMutation.isPending} onDelete={() => handleDelete(event._id)} onTeam={() => setTeamEvent(event)} onEdit={() => openEditEvent(event)} onToggleActive={() => toggleActiveMutation.mutate(event._id)} onTogglePublished={() => togglePublishedMutation.mutate(event._id)} />)}
           </div>
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-2 h-4 w-4" />
-            Create Event
-          </Button>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Total Events
-              </CardTitle>
-              <Calendar className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{totalEvents}</div>
-              <p className="text-xs text-muted-foreground">
-                {activeEvents} active now
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Multi-camera team
-              </CardTitle>
-              <Camera className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">Unlimited</div>
-              <p className="text-xs text-muted-foreground">
-                No extra photographer seat charge
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Pending Invites
-              </CardTitle>
-              <UserPlus className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{pendingInvites}</div>
-              <p className="text-xs text-muted-foreground">
-                Waiting photographer accept
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Accepted Invites
-              </CardTitle>
-              <CheckCircle2 className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{acceptedInvites}</div>
-              <p className="text-xs text-muted-foreground">
-                Photographers collaborating now
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Multi-Photographer Collaboration</CardTitle>
-            <CardDescription>
-              Add photographers without per-camera seat charges. Everyone can
-              feed the same event workflow while shooting into different
-              categories.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
-              Invitations remain pending until accepted. Accepted photographers
-              can upload concurrently and every photo keeps
-              photographer/category attribution.
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>My Events</CardTitle>
-            <CardDescription>
-              Manage events, invite photographers, track status.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {isLoading ? (
-              <div className="flex h-32 items-center justify-center">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-              </div>
-            ) : myEvents.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <Calendar className="mb-4 h-12 w-12 text-muted-foreground" />
-                <h3 className="text-lg font-semibold">No events yet</h3>
-                <p className="mb-4 text-muted-foreground">
-                  Create first event to start inviting photographers.
-                </p>
-                <Button onClick={() => setDialogOpen(true)}>
-                  <Plus className="mr-2 h-4 w-4" />
-                  Create Event
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Title</TableHead>
-                      <TableHead>Description</TableHead>
-                      <TableHead>Photographers</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Created</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {myEvents.map((event) => (
-                      <TableRow key={event._id}>
-                        <TableCell className="font-medium">
-                          {event.title}
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate">
-                          {event.description || "-"}
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1">
-                            <p className="text-sm font-medium">
-                              {event.inviteSummary.acceptedInvites} active
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {event.inviteSummary.pendingInvites} pending -
-                              unlimited team
-                            </p>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex gap-1">
-                            <Badge
-                              variant={event.isActive ? "default" : "secondary"}
-                            >
-                              {event.isActive ? "Active" : "Inactive"}
-                            </Badge>
-                            <Badge
-                              variant={
-                                event.isPublished ? "outline" : "destructive"
-                              }
-                            >
-                              {event.isPublished ? "Published" : "Draft"}
-                            </Badge>
-                            {event.autoEnhanceImages && (
-                              <Badge variant="secondary">
-                                <Sparkles className="mr-1 h-3 w-3" />
-                                Enhance
-                              </Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {new Date(event.createdAt).toLocaleDateString()}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-8 w-8 p-0"
-                              >
-                                <MoreHorizontal className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onClick={() => setViewEvent(event)}
-                              >
-                                <Eye className="mr-2 h-4 w-4" />
-                                View
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => handleGenerateQrCode(event)}
-                              >
-                                <QrCode className="mr-2 h-4 w-4" />
-                                Session & Face QR Codes
-                              </DropdownMenuItem>
-
-                              <DropdownMenuItem
-                                onClick={() => setTeamEvent(event)}
-                              >
-                                <Users className="mr-2 h-4 w-4" />
-                                Event Team
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => {
-                                  window.location.hash = `#/planner/live/${event._id}`;
-                                }}
-                              >
-                                <Radio className="mr-2 h-4 w-4" />
-                                Live Console
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => {
-                                  window.location.hash = `#/planner/event/${event._id}/experience`;
-                                }}
-                              >
-                                <ShieldCheck className="mr-2 h-4 w-4" />
-                                Delivery & Privacy
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => handleOpenAlbumsDialog(event)}
-                              >
-                                <FolderPlus className="mr-2 h-4 w-4" />
-                                Photo sets
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => {
-                                  setEditingEvent(event);
-                                  setFormData({
-                                    title: event.title,
-                                    description: event.description || "",
-                                    image: event.image,
-                                    autoEnhanceImages:
-                                      event.autoEnhanceImages || false,
-                                    autoPublishImages:
-                                      event.autoPublishImages !== false,
-                                    requireReview: event.requireReview === true,
-                                  });
-                                  if (event.image?.url) {
-                                    setImagePreview(event.image.url);
-                                  }
-                                  setDialogOpen(true);
-                                }}
-                              >
-                                <Pencil className="mr-2 h-4 w-4" />
-                                Edit
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  toggleActiveMutation.mutate(event._id)
-                                }
-                              >
-                                {event.isActive ? "Deactivate" : "Activate"}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() =>
-                                  togglePublishedMutation.mutate(event._id)
-                                }
-                              >
-                                {event.isPublished ? "Unpublish" : "Publish"}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => handleDelete(event._id)}
-                                className="text-red-600 focus:text-red-600"
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                <div className="flex items-center justify-between text-sm text-muted-foreground">
-                  <span>
-                    Page {eventsData?.page || page} of{" "}
-                    {eventsData?.totalPages || 1}
-                  </span>
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!eventsData?.hasPreviousPage}
-                      onClick={() => setPage((value) => Math.max(value - 1, 1))}
-                    >
-                      Previous
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!eventsData?.hasNextPage}
-                      onClick={() => setPage((value) => value + 1)}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+          {totalPages > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"><span>Page {page} of {totalPages}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Previous</Button><Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>Next</Button></div></div>}
+        </>}
 
         <EventTeamDialog
           eventId={teamEvent?._id || null}
@@ -1006,7 +747,7 @@ export default function UserDashboard() {
           }}
         />
         <Dialog open={dialogOpen} onOpenChange={handleDialogClose}>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>
                 {editingEvent ? "Edit Event" : "Create New Event"}
@@ -1511,7 +1252,7 @@ export default function UserDashboard() {
           <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-xl">
-                <QrCode className="h-5 w-5" /> Session & Face Delivery QR Codes
+                <QrCode className="h-5 w-5" /> Share {qrEvent?.title}
               </DialogTitle>
               <DialogDescription>
                 Use the session QR for a street/mini-session gallery, or the
@@ -1543,7 +1284,7 @@ export default function UserDashboard() {
                     )}
                   </div>
                   <div className="rounded-xl border bg-muted/30 p-3 text-xs text-muted-foreground">
-                    No login required. Guests open the live session and see every published image as it arrives.
+                    Guests can view published images according to the event’s privacy and access settings.
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <Button variant="outline" onClick={() => void handleCopyQrLink("session")} disabled={!qrPayload}>
@@ -1593,7 +1334,7 @@ export default function UserDashboard() {
               </Card>
             </div>
             <div className="rounded-xl border bg-muted/30 p-3 text-sm text-muted-foreground">
-              Face search is enabled when these QR codes are generated.
+              Face delivery requires face search to be enabled in Delivery & Privacy. Sharing does not change your event settings.
               Email/WhatsApp auto-delivery remains controlled by the event owner
               under Delivery & Privacy.
             </div>

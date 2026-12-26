@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useSearchParams } from "react-router-dom";
 import AdminLayout from "./AdminLayout";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 
@@ -92,12 +93,13 @@ type InvoiceResponse = {
 };
 
 export default function Billing() {
+  const [params] = useSearchParams();
   const [typeFilter, setTypeFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [selectedInvoice, setSelectedInvoice] = useState<{
     id: string;
     type: "plan" | "addon";
-  } | null>(null);
+  } | null>(()=>params.get("invoice")&&(params.get("type")==="plan"||params.get("type")==="addon")?{id:params.get("invoice")!,type:params.get("type") as "plan"|"addon"}:null);
 
   const historyQuery = useQueryWrapper<PurchaseHistoryResponse>(
     ["purchase-history", typeFilter, page],

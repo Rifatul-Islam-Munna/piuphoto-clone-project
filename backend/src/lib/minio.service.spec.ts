@@ -79,6 +79,68 @@ describe('R2 image storage', () => {
     expect(await client.config.credentials()).toMatchObject({ accessKeyId: 'r2-access' });
   });
 
+  it('uses the configured AWS S3 region and creates regional buckets correctly', async () => {
+    send.mockRejectedValueOnce({ name: 'NotFound', $metadata: { httpStatusCode: 404 } });
+    await initialize({
+      STORAGE_PROVIDER: 's3',
+      STORAGE_S3_URL: 'https://s3.eu-west-1.amazonaws.com/airpix',
+      STORAGE_ACCESS_KEY: 's3-access',
+      STORAGE_SECRET_KEY: 's3-secret',
+      STORAGE_REGION: 'eu-west-1',
+    });
+
+    const client = (service as any).s3 as S3Client;
+    expect(await client.config.region()).toBe('eu-west-1');
+    expect(await client.config.endpoint()).toMatchObject({
+      hostname: 's3.eu-west-1.amazonaws.com',
+    });
+    const create = send.mock.calls.find(([command]) => command instanceof CreateBucketCommand)?.[0];
+    expect(create.input).toEqual({
+      Bucket: 'airpix',
+      CreateBucketConfiguration: { LocationConstraint: 'eu-west-1' },
+    });
+    expect(send.mock.calls.at(-1)[0]).toBeInstanceOf(PutBucketPolicyCommand);
+  });
+
+  it('uses Bunny Storage without unsupported bucket-management calls', async () => {
+    await initialize({
+      STORAGE_PROVIDER: 'bunny',
+      STORAGE_S3_URL: 'https://de-s3.storage.bunnycdn.com/airpix',
+      STORAGE_ACCESS_KEY: 'airpix',
+      STORAGE_SECRET_KEY: 'bunny-zone-password',
+      STORAGE_REGION: 'de',
+      STORAGE_PUBLIC_URL: 'https://images.example.test',
+    });
+
+    const client = (service as any).s3 as S3Client;
+    expect(await client.config.region()).toBe('de');
+    expect(await client.config.endpoint()).toMatchObject({
+      hostname: 'de-s3.storage.bunnycdn.com',
+    });
+    expect(await client.config.credentials()).toMatchObject({
+      accessKeyId: 'airpix',
+    });
+    expect(send).not.toHaveBeenCalled();
+
+    await expect(upload()).resolves.toBe(
+      'https://images.example.test/photo%20with%20spaces.jpg',
+    );
+    expect(send.mock.calls).toHaveLength(1);
+    expect(send.mock.calls[0][0]).toBeInstanceOf(PutObjectCommand);
+  });
+
+  it('rejects a Bunny zone when the S3 access key does not match its name', async () => {
+    await expect(
+      initialize({
+        STORAGE_PROVIDER: 'bunny',
+        STORAGE_S3_URL: 'https://de-s3.storage.bunnycdn.com/airpix',
+        STORAGE_ACCESS_KEY: 'wrong-zone',
+        STORAGE_SECRET_KEY: 'bunny-zone-password',
+      }),
+    ).rejects.toThrow('STORAGE_ACCESS_KEY must equal the zone name');
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('creates missing buckets, but does not treat permission failures as missing buckets', async () => {
     send.mockRejectedValueOnce({ name: 'NotFound', $metadata: { httpStatusCode: 404 } });
     await initialize();

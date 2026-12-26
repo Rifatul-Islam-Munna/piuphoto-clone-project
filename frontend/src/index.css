@@ -170,3 +170,11 @@
     filter: brightness(1.05);
   }
 }
+
+/* Event action rows adapt to actual card width, not just viewport. */
+.event-project-card { container-type: inline-size; }
+@container (min-width: 550px) { .event-project-actions { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+
+/* Admin event tools adapt to the width of each card. */
+.admin-event-card { container-type: inline-size; }
+@container (min-width: 550px) { .admin-event-actions { grid-template-columns: repeat(8,minmax(0,1fr)); } }

@@ -12,12 +12,13 @@ const publicRoot = () => setting('STORAGE_PUBLIC_URL').replace(/\/+$/, '');
 const regexEscape = (value: string) => value.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
 
 // Legacy uploads may have a backend-signed original URL instead of a public
-// R2 domain. Verify the existing MinioService token before signing its key.
+// object-storage domain. Verify the existing MinioService token before signing its key.
 function legacyStorageSigning() {
   try {
     const r2 = setting('STORAGE_S3_URL');
     const endpoint = new URL(r2 || setting('MINIO_URL'));
     const bucket = r2 ? setting('BUCKET') || setting('STORAGE_BUCKET_NAME') ||
+      setting('STORAGE_PRIVATE_BUCKET') ||
       decodeURIComponent(endpoint.pathname.replace(/^\/+|\/+$/g, ''))
       : setting('MINIO_BUCKET_NAME') || 'piuphoto-public-bucket';
     const secret = setting('STORAGE_URL_SECRET') || setting(r2 ? 'STORAGE_SECRET_KEY' : 'MINIO_SECRET_KEY');

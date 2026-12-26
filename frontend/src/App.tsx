@@ -21,6 +21,7 @@ import Addons from "./pages/admin/Addons";
 import Billing from "./pages/admin/Billing";
 import Users from "./pages/admin/Users";
 import Events from "./pages/admin/Events";
+import AdminEventDetail from "./pages/admin/AdminEventDetail";
 import AdminSettings from "./pages/admin/AdminSettings";
 import UserDashboard from "./pages/user/UserDashboard";
 import UserInvitations from "./pages/user/UserInvitations";
@@ -39,6 +40,7 @@ import DomainRoot from "./pages/public/DomainRoot";
 import Phase2Settings from "./pages/planner/Phase2Settings";
 import Phase2Gallery from "./pages/planner/Phase2Gallery";
 import RetouchConsole from "./pages/retouch/RetouchConsole";
+import EventPackage from "./pages/planner/EventPackage";
 import StoreManager from "./pages/planner/StoreManager";
 import AnalyticsDashboard from "./pages/planner/AnalyticsDashboard";
 import ApiPlatform from "./pages/planner/ApiPlatform";
@@ -229,6 +231,8 @@ const App = () => (
               }
             />
             <Route
+              path="/admin/events/:eventId" element={<ProtectedAdminRoute><AdminEventDetail /></ProtectedAdminRoute>} />
+            <Route
               path="/admin/settings"
               element={
                 <ProtectedAdminRoute>
@@ -268,6 +272,11 @@ const App = () => (
                 </WorkspaceRoute>
               }
             />
+            <Route
+              path="/planner/event/:eventId/package"
+              element={<WorkspaceRoute workspace="planner"><EventPackage /></WorkspaceRoute>}
+            />
+            <Route path="/planner/retouch" element={<WorkspaceRoute workspace="planner"><RetouchConsole /></WorkspaceRoute>} />
             <Route
               path="/planner/gallery"
               element={

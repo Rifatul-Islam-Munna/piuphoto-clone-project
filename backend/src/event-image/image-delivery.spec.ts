@@ -51,6 +51,26 @@ describe('Imagor delivery', () => {
     expect(imagorUrls({ ...row, imageUrl: url })!.small).toContain('/piuphoto/folder/old.jpg');
     expect(sourceKey(url.replace('old.jpg', 'other.jpg'))).toBeUndefined();
   });
+  it('verifies signed Bunny URLs when the bucket is configured as STORAGE_PRIVATE_BUCKET', () => {
+    process.env.STORAGE_S3_URL = 'https://de-s3.storage.bunnycdn.com';
+    process.env.STORAGE_PROVIDER = 'bunny';
+    process.env.STORAGE_PRIVATE_BUCKET = 'airpix';
+    delete process.env.BUCKET;
+    delete process.env.STORAGE_BUCKET_NAME;
+    process.env.STORAGE_URL_SECRET = 'bunny-test-signing-key';
+    const key = 'folder/bunny-photo.jpg';
+    const token = createHmac('sha256', process.env.STORAGE_URL_SECRET)
+      .update(JSON.stringify(['airpix', key]))
+      .digest('hex');
+    const url =
+      'https://old-api.example.test/image/file/' +
+      encodeURIComponent(key) +
+      '?token=' +
+      token;
+
+    expect(sourceKey(url)).toBe(key);
+  });
+
   it('uses deterministic digest keys compatible with the shared worker', () => {
     expect(digestKey('https://img.example.com/abcdefghijklmnopq/200x200/abc')).toBe('30/fd/be2aa5086e0f0c50ea72dd3859a10d8071ad');
   });

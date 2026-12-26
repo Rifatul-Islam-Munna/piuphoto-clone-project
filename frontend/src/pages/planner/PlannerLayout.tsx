@@ -4,20 +4,11 @@ import DashboardShell, { type DashboardNavGroup } from "@/components/DashboardSh
 import { useWorkspaceAccess } from "@/hooks/use-workspace-access";
 
 const groups: DashboardNavGroup[] = [
-  { label: "Overview", items: [
-    { icon: LayoutDashboard, label: "Overview", href: "/planner/dashboard", aliases: ["/user/dashboard"] },
-    { icon: CalendarDays, label: "Events & team", href: "/planner/events", aliases: ["/user/events", "/planner/live"] },
-  ] },
-  { label: "Photo management", items: [
-    { icon: Images, label: "Galleries", href: "/planner/gallery", aliases: ["/user/gallery", "/planner/event"] },
-    { icon: Scissors, label: "Retouch", href: "/retouch" },
+  { label: "Projects", items: [
+    { icon: CalendarDays, label: "My events", href: "/planner/dashboard", aliases: ["/planner/events", "/user/dashboard", "/user/events", "/planner/live", "/planner/event", "/planner/gallery", "/planner/retouch", "/retouch", "/planner/store", "/planner/analytics"] },
     { icon: ScanFace, label: "My pictures", href: "/user/my-pictures" },
   ] },
-  { label: "Business & insights", items: [
-    { icon: ShoppingBag, label: "Store", href: "/planner/store" },
-    { icon: BarChart3, label: "Analytics", href: "/planner/analytics" },
-  ] },
-  { label: "Settings & integrations", items: [
+  { label: "Account & integrations", items: [
     { icon: KeyRound, label: "API", href: "/planner/api" },
     { icon: Settings, label: "Settings", href: "/planner/settings", aliases: ["/user/settings"] },
   ] },

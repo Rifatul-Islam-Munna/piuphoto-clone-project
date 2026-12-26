@@ -156,6 +156,8 @@ export default function Phase2Gallery() {
   const refresh = () => {
     setSearchResults(null);
     queryClient.invalidateQueries({ queryKey: ["phase2-gallery-images"] });
+    queryClient.invalidateQueries({ queryKey: ["events"] });
+    queryClient.invalidateQueries({ queryKey: ["project-card-photos", selectedEventId] });
     queryClient.invalidateQueries({ queryKey: ["phase2-enhancement-jobs"] });
   };
 
@@ -372,9 +374,9 @@ export default function Phase2Gallery() {
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div>
             <p className="text-sm font-medium text-muted-foreground">
-              Phase 2 AI workflow
+              Event workspace
             </p>
-            <h1 className="text-2xl font-bold">Collections & photo sets</h1>
+            <h1 className="text-2xl font-bold">{selectedEvent?.title ? selectedEvent.title + " · Photos" : "Photo management"}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
               Cull blur/duplicates, search photo metadata, batch enhance,
               review, and publish while the event is live.
@@ -383,6 +385,7 @@ export default function Phase2Gallery() {
           <div className="w-full space-y-2 xl:w-72">
             <Label>Event</Label>
             <Select
+              disabled={Boolean(params.get("eventId"))}
               value={selectedEventId}
               onValueChange={(value) => {
                 setEventId(value);

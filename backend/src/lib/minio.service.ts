@@ -1,4 +1,5 @@
 import {
+  type CreateBucketCommandInput,
   CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
@@ -24,6 +25,10 @@ import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { extname } from 'path';
 import { Readable } from 'stream';
 import { MAX_RECOVERY_BYTES, normalizeJpeg } from './jpeg-recovery';
+import {
+  resolveStorageProviderConfig,
+  type StorageProvider,
+} from './storage-provider.config';
 import { MAX_UPLOAD_SIZE, PresignUploadDto } from '../image/dto/presign-upload.dto';
 
 @Injectable()
@@ -36,64 +41,153 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
   private bucketName: string;
   private publicUrl: string;
   private urlSecret: string;
+  private endpointUrl: string;
+  private storageProvider: StorageProvider | 'minio' = 'minio';
+  private storageRegion = 'us-east-1';
 
   async onModuleInit() {
     const storageUrl = this.configService.get<string>('STORAGE_S3_URL')?.trim();
-    const isR2 = Boolean(storageUrl);
+    const isCloudStorage = Boolean(storageUrl);
     const endpoint = new URL(
       storageUrl || this.configService.getOrThrow<string>('MINIO_URL'),
     );
-    const bucketInUrl = decodeURIComponent(endpoint.pathname.replace(/^\/+|\/+$/g, ''));
-    // Explicit BUCKET overrides an outdated bucket suffix in STORAGE_S3_URL.
-    this.bucketName = isR2
-      ? this.configService.get<string>('BUCKET')?.trim()
-        || this.configService.get<string>('STORAGE_BUCKET_NAME')?.trim()
-        || bucketInUrl
-      : this.configService.get<string>('MINIO_BUCKET_NAME') || 'piuphoto-public-bucket';
-    if (!this.bucketName || this.bucketName.includes('/')) {
-      throw new Error('Set BUCKET, STORAGE_BUCKET_NAME or include one bucket in STORAGE_S3_URL.');
+    if (
+      !['http:', 'https:'].includes(endpoint.protocol) ||
+      endpoint.username ||
+      endpoint.password ||
+      endpoint.search ||
+      endpoint.hash
+    ) {
+      throw new Error(
+        'Storage endpoint must be an HTTP(S) URL without credentials, query, or fragment.',
+      );
     }
-    if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
-      throw new Error('Storage endpoint must be an HTTP(S) URL without credentials, query, or fragment.');
+
+    const bucketInUrl = decodeURIComponent(
+      endpoint.pathname.replace(/^\/+|\/+$/g, ''),
+    );
+    const configuredBucket =
+      this.configService.get<string>('BUCKET')?.trim() ||
+      this.configService.get<string>('STORAGE_BUCKET_NAME')?.trim() ||
+      this.configService.get<string>('STORAGE_PRIVATE_BUCKET')?.trim();
+    this.bucketName = isCloudStorage
+      ? configuredBucket || bucketInUrl
+      : this.configService.get<string>('MINIO_BUCKET_NAME')?.trim() ||
+        'piuphoto-public-bucket';
+    if (!this.bucketName || this.bucketName.includes('/')) {
+      throw new Error(
+        'Set BUCKET, STORAGE_BUCKET_NAME, STORAGE_PRIVATE_BUCKET or include one bucket in STORAGE_S3_URL.',
+      );
     }
 
     const accessKeyId = this.configService.getOrThrow<string>(
-      isR2 ? 'STORAGE_ACCESS_KEY' : 'MINIO_ACCESS_KEY',
+      isCloudStorage ? 'STORAGE_ACCESS_KEY' : 'MINIO_ACCESS_KEY',
     );
     const secretAccessKey = this.configService.getOrThrow<string>(
-      isR2 ? 'STORAGE_SECRET_KEY' : 'MINIO_SECRET_KEY',
+      isCloudStorage ? 'STORAGE_SECRET_KEY' : 'MINIO_SECRET_KEY',
     );
     if (!accessKeyId.trim() || !secretAccessKey.trim()) {
       throw new Error('Storage access key and secret key must not be empty.');
     }
-    this.urlSecret = this.configService.get<string>('STORAGE_URL_SECRET') || secretAccessKey;
-    this.publicUrl = isR2
-      ? this.configService.get<string>('STORAGE_PUBLIC_URL')?.trim().replace(/\/+$/, '')
+
+    const providerSettings = isCloudStorage
+      ? resolveStorageProviderConfig({
+          provider: this.configService.get<string>('STORAGE_PROVIDER'),
+          endpoint: endpoint.origin,
+          region: this.configService.get<string>('STORAGE_REGION')?.trim(),
+          forcePathStyle: this.configService.get<string>(
+            'STORAGE_FORCE_PATH_STYLE',
+          ),
+        })
+      : undefined;
+    this.storageProvider = providerSettings?.provider ?? 'minio';
+    this.storageRegion =
+      providerSettings?.region ||
+      this.configService.get<string>('MINIO_REGION')?.trim() ||
+      'us-east-1';
+    this.endpointUrl = endpoint.origin;
+
+    if (this.storageProvider === 'bunny') {
+      const bunnyZoneName = bucketInUrl || this.bucketName;
+      if (
+        this.bucketName !== bunnyZoneName ||
+        accessKeyId.trim() !== bunnyZoneName
+      ) {
+        throw new Error(
+          'For Bunny Storage, STORAGE_ACCESS_KEY must equal the zone name in STORAGE_S3_URL, and the configured bucket must match it.',
+        );
+      }
+    }
+
+    this.urlSecret =
+      this.configService.get<string>('STORAGE_URL_SECRET') || secretAccessKey;
+    const explicitPublicUrl =
+      this.configService.get<string>('STORAGE_PUBLIC_URL')?.trim() || '';
+    this.publicUrl = isCloudStorage
+      ? explicitPublicUrl.replace(/\/+$/, '')
       : `${endpoint.origin}/${this.bucketName}`;
     if (this.publicUrl) {
       const publicEndpoint = new URL(this.publicUrl);
-      if (!['http:', 'https:'].includes(publicEndpoint.protocol) || publicEndpoint.username || publicEndpoint.password || publicEndpoint.search || publicEndpoint.hash || (isR2 && publicEndpoint.hostname.endsWith('.r2.cloudflarestorage.com'))) {
-        throw new Error('STORAGE_PUBLIC_URL must be a public HTTP(S) bucket URL, not the R2 S3 API endpoint.');
+      const invalidPublicUrl =
+        !['http:', 'https:'].includes(publicEndpoint.protocol) ||
+        publicEndpoint.username ||
+        publicEndpoint.password ||
+        publicEndpoint.search ||
+        publicEndpoint.hash;
+      const isPrivateR2Endpoint =
+        this.storageProvider === 'r2' &&
+        publicEndpoint.hostname.endsWith('.r2.cloudflarestorage.com');
+      const isPrivateBunnyEndpoint =
+        this.storageProvider === 'bunny' &&
+        (publicEndpoint.hostname.endsWith('.storage.bunnycdn.com') ||
+          publicEndpoint.host === endpoint.host);
+      if (invalidPublicUrl || isPrivateR2Endpoint || isPrivateBunnyEndpoint) {
+        throw new Error(
+          'STORAGE_PUBLIC_URL must be a public HTTP(S) delivery URL, not the private storage API endpoint.',
+        );
+      }
+      if (
+        this.storageProvider === 'bunny' &&
+        publicEndpoint.protocol !== 'https:'
+      ) {
+        throw new Error('Bunny STORAGE_PUBLIC_URL must use HTTPS.');
       }
     }
 
     this.s3 = new S3Client({
-      region: isR2 ? 'auto' : 'us-east-1',
-      endpoint: endpoint.origin,
+      region: this.storageRegion,
+      endpoint: this.endpointUrl,
       credentials: {
         accessKeyId,
         secretAccessKey,
       },
-      forcePathStyle: true,
+      forcePathStyle: providerSettings?.forcePathStyle ?? true,
       // Avoid optional streaming checksum headers unsupported by S3-compatible stores.
       requestChecksumCalculation: 'WHEN_REQUIRED',
       responseChecksumValidation: 'WHEN_REQUIRED',
     });
 
-    await this.createBucketIfNotExists(this.bucketName);
-    // R2 does not implement PutBucketPolicy. Public domains are configured in Cloudflare.
-    if (!isR2) await this.makeBucketPublic(this.bucketName);
-    this.logger.log(`${isR2 ? 'Cloudflare R2' : 'MinIO'} storage ready (${this.bucketName}).`);
+    // Bunny zones are created in the Bunny dashboard and do not support
+    // bucket creation, HEAD bucket checks, or bucket policies through S3.
+    if (this.storageProvider !== 'bunny') {
+      await this.createBucketIfNotExists(this.bucketName);
+      // R2 public access is configured through its public domain, not a bucket policy.
+      if (this.storageProvider !== 'r2') {
+        await this.makeBucketPublic(this.bucketName);
+      }
+    }
+
+    const providerName =
+      this.storageProvider === 'r2'
+        ? 'Cloudflare R2'
+        : this.storageProvider === 'bunny'
+          ? 'Bunny Storage'
+          : this.storageProvider === 's3'
+            ? 'S3-compatible'
+            : 'MinIO';
+    this.logger.log(
+      `${providerName} storage ready (${this.bucketName}, region ${this.storageRegion}).`,
+    );
   }
 
   onModuleDestroy() {
@@ -101,6 +195,8 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
   }
 
   async createBucketIfNotExists(bucketName: string) {
+    if (this.storageProvider === 'bunny') return;
+
     try {
       await this.s3.send(new HeadBucketCommand({ Bucket: bucketName }));
       return;
@@ -110,8 +206,22 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const createBucketInput: CreateBucketCommandInput = { Bucket: bucketName };
+    const endpointHost = new URL(this.endpointUrl).hostname;
+    if (
+      this.storageProvider === 's3' &&
+      endpointHost.endsWith('.amazonaws.com') &&
+      this.storageRegion !== 'us-east-1'
+    ) {
+      createBucketInput.CreateBucketConfiguration = {
+        LocationConstraint: this.storageRegion as NonNullable<
+          CreateBucketCommandInput['CreateBucketConfiguration']
+        >['LocationConstraint'],
+      };
+    }
+
     try {
-      await this.s3.send(new CreateBucketCommand({ Bucket: bucketName }));
+      await this.s3.send(new CreateBucketCommand(createBucketInput));
       this.logger.log(`Bucket '${bucketName}' created.`);
     } catch (err: any) {
       if (err?.name === 'BucketAlreadyOwnedByYou' || err?.name === 'BucketAlreadyExists') {
@@ -169,7 +279,7 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // R2 without a public bucket domain uses /image/file/:key?token=HMAC.
+    // Cloud storage without a public delivery domain uses /image/file/:key?token=HMAC.
     // Verify the same bucket/key HMAC used by fileUrl(); never fetch the URL
     // itself or permit an arbitrary host to act as a storage proxy.
     if (!key && objectUrl.pathname.startsWith('/image/file/')) {
@@ -204,7 +314,7 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Streams original photo bytes from the authorized R2 / MinIO bucket. */
+  /** Streams original photo bytes from the configured object-storage bucket. */
   async openStoredUrl(fileUrl: string, signal?: AbortSignal): Promise<Readable> {
     const key = this.storedObjectKey(fileUrl);
     const response = await this.s3.send(
@@ -311,6 +421,7 @@ export class MinioService implements OnModuleInit, OnModuleDestroy {
   }
 
   async makeBucketPublic(bucketName: string) {
+    if (this.storageProvider === 'r2' || this.storageProvider === 'bunny') return;
     const policy = {
       Version: '2012-10-17',
       Statement: [

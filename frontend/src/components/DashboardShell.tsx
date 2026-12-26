@@ -1,6 +1,6 @@
 import { useState, type ReactNode, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ChevronRight, LogOut, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ChevronRight, LogOut, type LucideIcon } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useSiteSettings } from "@/components/landing/site-settings-context";
 import {
@@ -120,6 +120,30 @@ function AccountFooter({ workspace }: { workspace: string }) {
   );
 }
 
+function ProjectNavigation() {
+  const { pathname, search } = useLocation();
+  const params = new URLSearchParams(search);
+  const match = pathname.match(/^\/planner\/(?:event|live)\/([^/]+)/);
+  const eventId = match?.[1] || params.get("eventId");
+  if (!eventId || !pathname.startsWith("/planner/")) return null;
+  const id = encodeURIComponent(eventId);
+  const items = [
+    { label: "Settings", to: "/planner/event/" + id + "/experience", active: pathname.endsWith("/experience") },
+    { label: "Photos", to: "/planner/gallery?eventId=" + id, active: pathname === "/planner/gallery" },
+    { label: "Retouch", to: "/planner/retouch?eventId=" + id, active: pathname === "/planner/retouch" && params.get("mode") !== "review" },
+    { label: "Review", to: "/planner/retouch?eventId=" + id + "&mode=review", active: pathname === "/planner/retouch" && params.get("mode") === "review" },
+    { label: "Live", to: "/planner/live/" + id, active: pathname.startsWith("/planner/live/") },
+    { label: "Package", to: "/planner/event/" + id + "/package", active: pathname.endsWith("/package") },
+    { label: "Store", to: "/planner/store?eventId=" + id, active: pathname === "/planner/store" },
+    { label: "Analytics", to: "/planner/analytics?eventId=" + id, active: pathname === "/planner/analytics" },
+  ];
+  return <nav aria-label="Event tools" className="mb-5 flex flex-wrap items-center gap-1.5 rounded-xl border bg-card p-2">
+    <Link to="/planner/dashboard" className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="size-4" /> All events</Link>
+    <span className="mx-1 h-6 w-px bg-border" />
+    {items.map(item => <Link key={item.label} to={item.to} aria-current={item.active ? "page" : undefined} className={cn("rounded-lg px-3 py-2 text-xs font-medium transition-colors hover:bg-muted", item.active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")}>{item.label}</Link>)}
+  </nav>;
+}
+
 export default function DashboardShell({ children, workspace, homeHref, groups, switchItems }: Props) {
   const { pathname } = useLocation();
   const active = groups.flatMap((group) => group.items).find((item) => matches(pathname, item));
@@ -143,7 +167,7 @@ export default function DashboardShell({ children, workspace, homeHref, groups, 
             {active && <><ChevronRight className="size-3.5 shrink-0 text-muted-foreground" /><span className="truncate font-medium">{active.label}</span></>}
           </nav>
         </header>
-        <div className="mx-auto w-full min-w-0 max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8 lg:py-7">{children}</div>
+        <div className="mx-auto w-full min-w-0 max-w-[1600px] px-4 py-5 sm:px-6 lg:px-8 lg:py-7"><ProjectNavigation />{children}</div>
       </SidebarInset>
     </SidebarProvider>
   );

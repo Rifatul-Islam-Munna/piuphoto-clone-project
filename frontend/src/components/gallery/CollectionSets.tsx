@@ -24,6 +24,8 @@ export default function CollectionSets({ eventId, sets, selected, onSelect, onRe
   const [progress, setProgress] = useState("");
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["phase2-gallery-albums", eventId] });
+    void client.invalidateQueries({ queryKey: ["events"] });
+    void client.invalidateQueries({ queryKey: ["project-card-photos", eventId] });
     void client.invalidateQueries({ queryKey: ["user-gallery-images"] });
     void client.invalidateQueries({ queryKey: ["retouch-jobs"] });
     onRefresh();

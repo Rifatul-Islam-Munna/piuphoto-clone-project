@@ -1,6 +1,6 @@
 import { UploadFileAxios } from "@/lib/direct-upload";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -40,6 +40,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import WatermarkEditor from "@/components/gallery/WatermarkEditor";
+import EventBasicsSettings from "./EventBasicsSettings";
 import WorkspaceLayout from "@/components/WorkspaceLayout";
 
 type Branding = {
@@ -101,9 +102,9 @@ const accessModes = [
 
 export default function Phase2Settings() {
   const { eventId = "" } = useParams();
-  const userRaw = localStorage.getItem("user");
-  const isPhotographer = userRaw ? JSON.parse(userRaw)?.role === "photographer" : false;
-  const backHref = isPhotographer ? "/photographer/sessions" : `/planner/live/${eventId}`;
+  const { pathname } = useLocation();
+  const isPhotographer = pathname.startsWith("/photographer/");
+  const backHref = isPhotographer ? "/photographer/sessions" : "/planner/dashboard";
   const queryClient = useQueryClient();
   const settingsQuery = useQueryWrapper<{ data: EventSettings }>(
     ["phase2-settings", eventId],
@@ -329,7 +330,7 @@ export default function Phase2Settings() {
             </Button>
             <div>
               <p className="text-sm font-medium text-muted-foreground">
-                Phase 2 delivery
+                Event settings
               </p>
               <h1 className="text-2xl font-bold">
                 {settingsQuery.data?.data?.title || "Live gallery & AI"}
@@ -356,11 +357,12 @@ export default function Phase2Settings() {
               ) : (
                 <ShieldCheck className="mr-2 h-4 w-4" />
               )}
-              Save Phase 2 settings
+              Save delivery settings
             </Button>
           </div>
         </div>
 
+        {!isPhotographer && <EventBasicsSettings key={eventId} eventId={eventId} />}
         <div className="grid gap-4 sm:grid-cols-3">
           <Card>
             <CardContent className="flex items-center gap-3 p-4">

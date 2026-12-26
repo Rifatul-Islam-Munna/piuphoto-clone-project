@@ -1,4 +1,5 @@
 import { UploadFileAxios } from "@/lib/direct-upload";
+import { useSearchParams } from "react-router-dom";
 import { type ReactNode, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -93,7 +94,8 @@ export default function StoreManager() {
     { withToken: true, withCredentials: true },
   );
   const events = eventsQ.data?.data || [];
-  const [eventId, setEventId] = useState("");
+  const [params] = useSearchParams();
+  const [eventId, setEventId] = useState(params.get("eventId") || "");
   const [coverUploading, setCoverUploading] = useState(false);
   const selected = eventId || events[0]?._id || "";
   const settingsQ = useQueryWrapper<{ data: StoreSettings }>(
@@ -273,7 +275,7 @@ export default function StoreManager() {
             </p>
           </div>
           <div className="flex gap-2">
-            <Select value={selected} onValueChange={setEventId}>
+            <Select value={selected} onValueChange={setEventId} disabled={Boolean(params.get("eventId"))}>
               <SelectTrigger className="w-64">
                 <SelectValue placeholder="Select event" />
               </SelectTrigger>

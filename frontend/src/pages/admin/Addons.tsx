@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useSearchParams } from "react-router-dom";
 import AdminLayout from "./AdminLayout";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
@@ -79,14 +80,17 @@ const currencyOptions = ["USD", "BDT", "EUR", "GBP"];
 
 export default function Addons() {
   const queryClient = useQueryClient();
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [params,setParams]=useSearchParams();
+  const [dialogOpen, setDialogOpen] = useState(params.get("create")==="1");
+  useEffect(()=>{if(params.get("create")==="1"){setDialogOpen(true);const next=new URLSearchParams(params);next.delete("create");setParams(next,{replace:true});}},[params,setParams]);
   const [editingAddon, setEditingAddon] = useState<Addon | null>(null);
   const [formData, setFormData] = useState<AddonFormData>(defaultFormData);
   const [page, setPage] = useState(1);
+  const [activeFilter,setActiveFilter]=useState(params.get("active")==="true"?"true":"all");
 
   const addonsQuery = useQueryWrapper<AddonsResponse>(
-    ["addons", page],
-    `/addon/get-all?page=${page}&limit=6&isActive=all`,
+    ["addons", page, activeFilter],
+    `/addon/get-all?page=${page}&limit=6&isActive=${activeFilter}`,
     { withToken: true, withCredentials: true },
   );
 
@@ -206,12 +210,13 @@ export default function Addons() {
           </Button>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3"><p className="text-sm text-muted-foreground">{addonsQuery.data?.totalItems ?? 0} matching records</p><Select value={activeFilter} onValueChange={value=>{setActiveFilter(value);setPage(1);}}><SelectTrigger className="w-36"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem><SelectItem value="true">Active</SelectItem><SelectItem value="false">Inactive</SelectItem></SelectContent></Select></div>
         {loading ? (
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
-        ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        ) : addonsQuery.isError ? <div className="rounded-xl border bg-card p-8 text-center"><p>Could not load records.</p><Button className="mt-3" variant="outline" onClick={()=>addonsQuery.refetch()}>Retry</Button></div> : !addonsQuery.data?.data.length ? <div className="rounded-xl border border-dashed bg-card p-10 text-center text-sm text-muted-foreground">No add-ons yet. Create a credit package to get started.</div> : (
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             {addons.map((addon) => (
               <Card key={addon._id}>
                 <CardHeader>
@@ -284,7 +289,7 @@ export default function Addons() {
         ) : null}
 
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent className="max-w-2xl">
+          <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editingAddon ? "Edit Addon" : "Create Addon"}</DialogTitle>
               <DialogDescription>
