@@ -1,3 +1,5 @@
+import { defaultMarketingPages, defaultMarketingLinks, migrateMarketingLinks, type MarketingPages } from "./marketing-pages";
+
 export type LanguageCode = "en" | "gr";
 
 export type LocalizedText = {
@@ -12,6 +14,7 @@ export type LocalizedLink = {
 
 export type SiteSettings = {
   key: string;
+  marketingPages: MarketingPages;
   site: {
     title: string;
     logoUrl: string;
@@ -121,20 +124,13 @@ export type SiteSettingsResponse = {
 
 export const defaultSiteSettings: SiteSettings = {
   key: "website",
+  marketingPages: defaultMarketingPages,
   site: {
     title: "Airpix",
     logoUrl: "",
   },
   navbar: {
-    menuItems: [
-      { label: { en: "Try our event", gr: "Î”Î¿ÎºÎ¹Î¼Î±ÏƒÎµ Ï„Î·Î½ ÎµÎºÎ´Î·Î»Ï‰ÏƒÎ·" }, href: "#event" },
-      { label: { en: "AI Magic", gr: "ÎœÎ±Î³ÎµÎ¹Î± AI" }, href: "#ai-magic" },
-      { label: { en: "API", gr: "API" }, href: "#api" },
-      { label: { en: "Connect & Transfer", gr: "Î£Ï…Î½Î´ÎµÏƒÎ· ÎºÎ±Î¹ Î¼ÎµÏ„Î±Ï†Î¿ÏÎ±" }, href: "#connect" },
-      { label: { en: "Pricing", gr: "Î¤Î¹Î¼ÎµÏ‚" }, href: "/pricing" },
-      { label: { en: "Case Studies", gr: "ÎœÎµÎ»ÎµÏ„ÎµÏ‚ Ï€ÎµÏÎ¹Ï€Ï„Ï‰ÏƒÎ·Ï‚" }, href: "#case-studies" },
-      { label: { en: "Features", gr: "Î”Ï…Î½Î±Ï„Î¿Ï„Î·Ï„ÎµÏ‚" }, href: "#features" },
-    ],
+    menuItems: [...defaultMarketingLinks, { label: { en: "Try our event", gr: "Δοκιμή εκδήλωσης" }, href: "/try-event" }, { label: { en: "Connect & Transfer", gr: "Σύνδεση και μεταφορά" }, href: "/connect" }, { label: { en: "Case Studies", gr: "Μελέτες περιπτώσεων" }, href: "/case-studies" }],
     loginLabel: { en: "Login", gr: "Î£Ï…Î½Î´ÎµÏƒÎ·" },
     dashboardLabel: { en: "Dashboard", gr: "Î Î¹Î½Î±ÎºÎ±Ï‚" },
     profileLabel: { en: "Profile", gr: "Î ÏÎ¿Ï†Î¹Î»" },
@@ -390,7 +386,6 @@ export const mergeSiteSettings = (
   current: SiteSettings,
   incoming?: Partial<SiteSettings> | null,
 ): SiteSettings => {
-  if (!incoming) return current;
 
   const merge = (base: any, next: any): any => {
     if (next === undefined) return base;
@@ -405,7 +400,7 @@ export const mergeSiteSettings = (
     return next;
   };
 
-  const merged = merge(current, incoming) as SiteSettings;
+  const merged = merge(current, incoming || {}) as SiteSettings;
   // Existing installations may still return lowercase branding from the CMS.
   const normalizeLocalized = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(normalizeLocalized);
@@ -419,6 +414,12 @@ export const mergeSiteSettings = (
   };
   const normalized = normalizeLocalized(merged) as SiteSettings;
   normalized.site.title = normalizeAirpixBrand(normalized.site.title || "Airpix");
+  const legacyNavigation = !incoming?.marketingPages || normalized.navbar.menuItems.some(item => item.href.startsWith('#'));
+  normalized.navbar.menuItems = migrateMarketingLinks(normalized.navbar.menuItems, legacyNavigation);
+  normalized.footer.featuresLinks = migrateMarketingLinks(normalized.footer.featuresLinks, true);
+  normalized.footer.companyLinks = migrateMarketingLinks(normalized.footer.companyLinks);
+  normalized.footer.contactLinks = migrateMarketingLinks(normalized.footer.contactLinks);
+  normalized.footer.legalLinks = migrateMarketingLinks(normalized.footer.legalLinks);
   return normalized;
 };
 

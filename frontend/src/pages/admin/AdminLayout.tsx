@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { LayoutDashboard, Users, CalendarDays, Settings, CreditCard, Package2, Receipt, ArrowLeft } from "lucide-react";
+import { LayoutDashboard, Users, CalendarDays, Settings, CreditCard, Package2, Receipt, ArrowLeft, FileText } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import DashboardShell, { type DashboardNavGroup } from "@/components/DashboardShell";
 import { cn } from "@/lib/utils";
@@ -9,6 +9,7 @@ const groups: DashboardNavGroup[] = [
     { icon: LayoutDashboard, label: "Overview", href: "/admin/dashboard" },
     { icon: Users, label: "Users & events", href: "/admin/users", aliases: ["/admin/events"] },
     { icon: CreditCard, label: "Subscriptions & billing", href: "/admin/plans", aliases: ["/admin/addons", "/admin/billing"] },
+    { icon: FileText, label: "Website pages", href: "/admin/website-pages" },
     { icon: Settings, label: "Settings", href: "/admin/settings" },
   ] },
 ];

@@ -1,40 +1,14 @@
+import { defaultMarketingPages } from "./marketing-pages.defaults";
+
 export const defaultWebsiteSettings = {
   key: 'website',
+  marketingPages: defaultMarketingPages,
   site: {
     title: 'airpix',
     logoUrl: '',
   },
   navbar: {
-    menuItems: [
-      {
-        label: { en: 'Try our event', gr: 'Δοκιμασε την εκδηλωση' },
-        href: '#event',
-      },
-      {
-        label: { en: 'AI Magic', gr: 'Μαγεια AI' },
-        href: '#ai-magic',
-      },
-      {
-        label: { en: 'API', gr: 'API' },
-        href: '#api',
-      },
-      {
-        label: { en: 'Connect & Transfer', gr: 'Συνδεση και μεταφορα' },
-        href: '#connect',
-      },
-      {
-        label: { en: 'Pricing', gr: 'Τιμες' },
-        href: '/pricing',
-      },
-      {
-        label: { en: 'Case Studies', gr: 'Μελετες περιπτωσης' },
-        href: '#case-studies',
-      },
-      {
-        label: { en: 'Features', gr: 'Δυνατοτητες' },
-        href: '#features',
-      },
-    ],
+    menuItems: [{"label":{"en":"Features","gr":"Χαρακτηριστικά"},"href":"/features"},{"label":{"en":"Solutions","gr":"Λύσεις"},"href":"/solutions"},{"label":{"en":"Book a Shoot","gr":"Κράτηση φωτογράφισης"},"href":"/book-a-shoot"},{"label":{"en":"AI Magic","gr":"AI Magic"},"href":"/ai-magic"},{"label":{"en":"API","gr":"API"},"href":"/api"},{"label":{"en":"Shooting Partner","gr":"Συνεργάτες φωτογράφοι"},"href":"/shooting-partner"},{"label":{"en":"Pricing","gr":"Τιμές"},"href":"/pricing"},{"label":{"en":"Try our event","gr":"Δοκιμή εκδήλωσης"},"href":"/try-event"},{"label":{"en":"Connect & Transfer","gr":"Σύνδεση και μεταφορά"},"href":"/connect"},{"label":{"en":"Case Studies","gr":"Μελέτες περιπτώσεων"},"href":"/case-studies"}],
     loginLabel: { en: 'Login', gr: 'Συνδεση' },
     dashboardLabel: { en: 'Dashboard', gr: 'Πινακας' },
     profileLabel: { en: 'Profile', gr: 'Προφιλ' },

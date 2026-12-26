@@ -2,7 +2,7 @@ import { UploadFileAxios } from "@/lib/direct-upload";
 import { ChangeEvent, Dispatch, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, Loader2, Save, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import AdminLayout from "./AdminLayout";
 import { Button } from "@/components/ui/button";
 import {
@@ -47,6 +47,8 @@ const sanitizeSettingsForSave = (value: SiteSettings) => {
   delete next.__v;
   delete next.createdAt;
   delete next.updatedAt;
+  // Standalone pages have their own editor and patch endpoint payload.
+  delete (next as Partial<SiteSettings>).marketingPages;
 
   return next;
 };
@@ -165,7 +167,7 @@ const ImageField = ({ label, value, onChange, onUpload }: ImageFieldProps) => {
 
     setUploading(true);
 
-    const [response, error] = await UploadFileAxios(file);
+    const [response, error] = await UploadFileAxios(file, true);
 
     setUploading(false);
     if (error || !response?.url) {
@@ -257,7 +259,7 @@ export default function AdminSettings() {
 
     setUploadingLogo(true);
 
-    const [response, error] = await UploadFileAxios(file);
+    const [response, error] = await UploadFileAxios(file, true);
 
     setUploadingLogo(false);
     if (error || !response?.url) {
@@ -299,7 +301,7 @@ export default function AdminSettings() {
     <AdminLayout>
       <div className="mx-auto max-w-6xl space-y-6">
         <div>
-          <h1 className="text-2xl font-bold">Settings</h1>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">Settings</h1><Button variant="outline" asChild><Link to="/admin/website-pages">Edit website pages</Link></Button></div>
           <p className="text-sm text-muted-foreground">Manage account security and website content. Language fields remain editable in English and Greek.</p>
         </div>
 

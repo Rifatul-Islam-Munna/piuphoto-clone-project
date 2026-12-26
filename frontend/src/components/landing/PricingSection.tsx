@@ -50,109 +50,6 @@ const tabOptions = [
   { label: 'Yearly', value: 'PER_YEAR' as const },
 ];
 
-const defaultPlans = {
-  PER_MONTH: [
-    {
-      _id: 'silver-month',
-      tier: 'silver' as const,
-      badge: 'SILVER',
-      price: '19.90',
-      currency: '$',
-      period: '/month',
-      features: [
-        '50GB PiuCloud storage',
-        'Unlimited photographers per album',
-        'Brand card and photo watermark',
-        'Access URL customization',
-        'Unlimited AI Reviewer activations',
-      ],
-      highlighted: false,
-    },
-    {
-      _id: 'gold-month',
-      tier: 'gold' as const,
-      badge: 'GOLD',
-      price: '79.90',
-      currency: '$',
-      period: '/month',
-      features: [
-        '300GB PiuCloud storage',
-        'Real-time AI retouch and AI search',
-        'Unlimited photographers per album',
-        'Video Live support',
-        'Album premium features unlocked',
-      ],
-      highlighted: true,
-    },
-    {
-      _id: 'platinum-month',
-      tier: 'platinum' as const,
-      badge: 'PLATINUM',
-      price: '299.90',
-      currency: '$',
-      period: '/month',
-      features: [
-        '1TB PiuCloud storage',
-        'Premium branding placements',
-        'Video Live and API access',
-        'Unlimited AI Reviewer activations',
-        'Best fit for events, exhibitions, and sports coverage',
-      ],
-      highlighted: false,
-    },
-  ],
-  PER_YEAR: [
-    {
-      _id: 'silver-year',
-      tier: 'silver' as const,
-      badge: 'SILVER',
-      price: '199.00',
-      currency: '$',
-      period: '/year',
-      features: [
-        '50GB PiuCloud storage',
-        'Unlimited photographers per album',
-        'Brand card and photo watermark',
-        'Access URL customization',
-        'Unlimited AI Reviewer activations',
-      ],
-      highlighted: false,
-    },
-    {
-      _id: 'gold-year',
-      tier: 'gold' as const,
-      badge: 'GOLD',
-      price: '799.00',
-      currency: '$',
-      period: '/year',
-      features: [
-        '300GB PiuCloud storage',
-        'Real-time AI retouch and AI search',
-        'Unlimited photographers per album',
-        'Video Live support',
-        'Album premium features unlocked',
-      ],
-      highlighted: true,
-    },
-    {
-      _id: 'platinum-year',
-      tier: 'platinum' as const,
-      badge: 'PLATINUM',
-      price: '2999.00',
-      currency: '$',
-      period: '/year',
-      features: [
-        '1TB PiuCloud storage',
-        'Premium branding placements',
-        'Video Live and API access',
-        'Unlimited AI Reviewer activations',
-        'Best fit for events, exhibitions, and sports coverage',
-      ],
-      highlighted: false,
-    },
-  ],
-};
-
 const getTierFromTitle = (title: string) => {
   const normalized = title.toLowerCase();
 
@@ -188,13 +85,13 @@ const PricingSection = () => {
   const [billingUnit, setBillingUnit] = useState<'PER_MONTH' | 'PER_YEAR'>('PER_MONTH');
   const [isVerifying, setIsVerifying] = useState(false);
 
-  const { data: plansData, isLoading } = useQueryWrapper<PlansResponse>(
+  const { data: plansData, isLoading, isError: plansError, refetch: refetchPlans } = useQueryWrapper<PlansResponse>(
     ['home-plans'],
     '/subscription-plan/get-all?limit=100&isActive=true',
     { withCredentials: true },
   );
 
-  const { data: addonsData, isLoading: addonsLoading } = useQueryWrapper<AddonsResponse>(
+  const { data: addonsData, isLoading: addonsLoading, isError: addonsError, refetch: refetchAddons } = useQueryWrapper<AddonsResponse>(
     ['pricing-addons'],
     '/addon/get-all?limit=100&isActive=true',
     { withCredentials: true },
@@ -316,10 +213,6 @@ const PricingSection = () => {
   const groupedPlans = useMemo(() => {
     const apiPlans = plansData?.data || [];
 
-    if (apiPlans.length === 0) {
-      return defaultPlans;
-    }
-
     const next = {
       PER_MONTH: [] as Array<Record<string, unknown>>,
       PER_YEAR: [] as Array<Record<string, unknown>>,
@@ -349,10 +242,7 @@ const PricingSection = () => {
       next[plan.billingUnit || 'PER_MONTH'].push(mappedPlan);
     });
 
-    return {
-      PER_MONTH: next.PER_MONTH.length ? next.PER_MONTH : defaultPlans.PER_MONTH,
-      PER_YEAR: next.PER_YEAR.length ? next.PER_YEAR : defaultPlans.PER_YEAR,
-    };
+    return next;
   }, [plansData]);
 
   const visiblePlans = groupedPlans[billingUnit];
@@ -414,10 +304,10 @@ const PricingSection = () => {
       <div className="container-custom">
         <div className="mb-16 text-center">
           <h2 className="mb-4 text-3xl font-bold text-foreground md:text-4xl">
-            Plans & Billing
+            Subscription plans
           </h2>
           <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
-            Real subscription plans, readable features, monthly and yearly view
+            Compare the currently available plans by billing period.
           </p>
         </div>
 
@@ -442,7 +332,7 @@ const PricingSection = () => {
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 md:grid-cols-3">
+          plansError ? <div className="rounded-xl border bg-background p-8 text-center"><p>Plans could not be loaded.</p><Button variant="outline" onClick={() => refetchPlans()} className="mt-3">Retry</Button></div> : visiblePlans.length === 0 ? <div className="rounded-xl border bg-background p-8 text-center text-muted-foreground">No active {billingUnit === 'PER_MONTH' ? 'monthly' : 'yearly'} plans are published yet.</div> : <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 md:grid-cols-3">
             {visiblePlans.map((plan: any) => (
               <PricingCard
                 key={plan._id}
@@ -467,7 +357,7 @@ const PricingSection = () => {
               Credit Addons
             </h3>
             <p className="mx-auto max-w-2xl text-muted-foreground">
-              Buy extra credits after pricing section.
+              Purchase optional credits for your Airpix account.
             </p>
           </div>
 
@@ -476,7 +366,7 @@ const PricingSection = () => {
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
             </div>
           ) : (
-            <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            addonsError ? <div className="rounded-xl border bg-background p-6 text-center"><p>Credit add-ons could not be loaded.</p><Button variant="outline" onClick={() => refetchAddons()} className="mt-3">Retry</Button></div> : !addonsData?.data?.length ? <div className="rounded-xl border bg-background p-6 text-center text-muted-foreground">No active credit add-ons are published yet.</div> : <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
               {(addonsData?.data || []).map((addon) => (
                 <div
                   key={addon._id}

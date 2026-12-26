@@ -71,7 +71,8 @@ export class SettingsService {
         });
       }
 
-      return primary;
+      // Legacy website documents gain newly added page defaults without overwriting saved CMS fields.
+      return { ...primary, marketingPages: this.mergeDeep(defaultWebsiteSettings.marketingPages, this.isPlainObject(primary.marketingPages) ? primary.marketingPages : {}) };
     }
 
     const created = await this.settingModel.create(defaultWebsiteSettings);

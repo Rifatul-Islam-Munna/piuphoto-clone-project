@@ -1,5 +1,5 @@
 import { UploadFileAxios } from "@/lib/direct-upload";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Calendar,
@@ -169,7 +169,8 @@ const defaultFormData: EventFormData = {
   requireReview: false,
 };
 
-export default function UserDashboard() {
+export default function UserDashboard({ workspace = "planner", embedded = false }: { workspace?: "planner" | "photographer"; embedded?: boolean } = {}) {
+  const Layout = embedded ? Fragment : PlannerLayout;
   const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [formData, setFormData] = useState<EventFormData>(defaultFormData);
@@ -244,7 +245,7 @@ export default function UserDashboard() {
 
   const createEvent = async (data: EventFormData, draft = false) => {
     const eventData = {
-      ...(draft ? { isPublished: false } : {}),
+      ...(draft ? { isPublished: false } : workspace === "photographer" ? { isPublished: true } : {}),
       title: data.title,
       description: data.description,
       autoEnhanceImages: data.autoEnhanceImages,
@@ -717,11 +718,11 @@ export default function UserDashboard() {
   }, [photographersQuery.data?.data, selectedInviteEvent]);
 
   return (
-    <PlannerLayout>
+    <Layout>
       <div className="space-y-6">
-        <PendingTeamInvitations />
+        {!embedded && <PendingTeamInvitations />}
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div><h1 className="text-2xl font-semibold tracking-tight">My events</h1><p className="mt-1 text-sm text-muted-foreground">{filtering ? matchingEvents.length : eventsData?.totalItems ?? 0} events in your workspace</p></div>
+          <div><h1 className="text-2xl font-semibold tracking-tight">{embedded ? "My sessions" : "My events"}</h1><p className="mt-1 text-sm text-muted-foreground">{filtering ? matchingEvents.length : eventsData?.totalItems ?? 0} events in your workspace</p></div>
           <Button onClick={() => setDialogOpen(true)} className="gap-2"><Plus className="size-4" /> Create event</Button>
         </div>
         <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
@@ -733,7 +734,7 @@ export default function UserDashboard() {
         </div>
         {(filtering ? filteredQuery.isLoading : isLoading) ? <div className="grid gap-5 sm:grid-cols-2">{[1, 2, 3, 4].map(value => <div key={value} className="overflow-hidden rounded-2xl border bg-card"><div className="aspect-[16/8] animate-pulse bg-muted" /><div className="h-44 animate-pulse bg-muted/40" /></div>)}</div> : (filtering ? filteredQuery.isError : eventsError) ? <div className="rounded-xl border bg-card p-10 text-center"><p className="font-medium">Could not load events</p><Button variant="outline" className="mt-3" onClick={() => filtering ? filteredQuery.refetch() : refetchEvents()}>Retry</Button></div> : visibleEvents.length === 0 ? <div className="flex flex-col items-center rounded-2xl border border-dashed bg-card px-4 py-16 text-center"><Calendar className="mb-4 size-10 text-primary/70" /><h2 className="text-lg font-semibold">{filtering ? "No matching events" : "No events yet"}</h2><p className="mt-1 text-sm text-muted-foreground">{filtering ? "Try changing your filters." : "Create an event to start managing your photos."}</p>{!filtering && <Button className="mt-4" onClick={() => setDialogOpen(true)}><Plus className="mr-2 size-4" /> Create event</Button>}</div> : <>
           <div className={cn("grid gap-5", columns === 1 ? "grid-cols-1 max-w-3xl" : columns === 3 ? "grid-cols-1 md:grid-cols-2 2xl:grid-cols-3" : "grid-cols-1 md:grid-cols-2")}>
-            {visibleEvents.map(event => <EventProjectCard key={event._id} event={event} onShare={() => void handleGenerateQrCode(event)} onCopy={() => { if (confirm('Duplicate "' + event.title + '" as a new event? Photos and team members will not be copied.')) duplicateMutation.mutate(event); }} copying={duplicateMutation.isPending} onDelete={() => handleDelete(event._id)} onTeam={() => setTeamEvent(event)} onEdit={() => openEditEvent(event)} onToggleActive={() => toggleActiveMutation.mutate(event._id)} onTogglePublished={() => togglePublishedMutation.mutate(event._id)} />)}
+            {visibleEvents.map(event => <EventProjectCard key={event._id} event={event} workspace={workspace} onShare={() => void handleGenerateQrCode(event)} onCopy={() => { if (confirm('Duplicate "' + event.title + '" as a new event? Photos and team members will not be copied.')) duplicateMutation.mutate(event); }} copying={duplicateMutation.isPending} onDelete={() => handleDelete(event._id)} onTeam={() => setTeamEvent(event)} onEdit={() => openEditEvent(event)} onToggleActive={() => toggleActiveMutation.mutate(event._id)} onTogglePublished={() => togglePublishedMutation.mutate(event._id)} />)}
           </div>
           {totalPages > 1 && <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"><span>Page {page} of {totalPages}</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Previous</Button><Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>Next</Button></div></div>}
         </>}
@@ -1138,7 +1139,7 @@ export default function UserDashboard() {
                         size="sm"
                         onClick={() =>
                           albumEvent &&
-                          (window.location.hash = "/planner/gallery?eventId=" + encodeURIComponent(albumEvent._id) + "&albumId=" + encodeURIComponent(album._id))
+                          (window.location.hash = "/" + workspace + "/gallery?eventId=" + encodeURIComponent(albumEvent._id) + "&albumId=" + encodeURIComponent(album._id) + (workspace === "photographer" ? "&scope=managed" : ""))
                         }
                       >
                         Open set
@@ -1352,7 +1353,7 @@ export default function UserDashboard() {
                 variant="outline"
                 onClick={() =>
                   qrEvent &&
-                  (window.location.hash = `#/planner/event/${qrEvent._id}/experience`)
+                  (window.location.hash = `#/${workspace}/event/${qrEvent._id}/${workspace === "photographer" ? "manage" : "experience"}`)
                 }
               >
                 <ShieldCheck className="mr-2 h-4 w-4" /> Delivery & Privacy
@@ -1361,6 +1362,6 @@ export default function UserDashboard() {
           </DialogContent>
         </Dialog>
       </div>
-    </PlannerLayout>
+    </Layout>
   );
 }

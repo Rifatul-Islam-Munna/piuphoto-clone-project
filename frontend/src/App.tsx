@@ -34,6 +34,8 @@ import PhotographerSessions from "./pages/photographer/PhotographerSessions";
 import PhotographerPlans from "./pages/photographer/PhotographerPlans";
 import JoinEvent from "./pages/photographer/JoinEvent";
 import Pricing from "./pages/Pricing";
+import MarketingPage from "./pages/MarketingPage";
+import AdminMarketingPages from "./pages/admin/AdminMarketingPages";
 import EventLiveGallery from "./pages/public/EventLiveGallery";
 import GallerySlugRedirect from "./pages/public/GallerySlugRedirect";
 import DomainRoot from "./pages/public/DomainRoot";
@@ -165,6 +167,15 @@ const App = () => (
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/pricing" element={<Pricing />} />
+            <Route path="/features" element={<MarketingPage pageKey="features" />} />
+            <Route path="/solutions" element={<MarketingPage pageKey="solutions" />} />
+            <Route path="/ai-magic" element={<MarketingPage pageKey="aiMagic" />} />
+            <Route path="/api" element={<MarketingPage pageKey="api" />} />
+            <Route path="/connect" element={<MarketingPage pageKey="connect" />} />
+            <Route path="/book-a-shoot" element={<MarketingPage pageKey="book" />} />
+            <Route path="/shooting-partner" element={<MarketingPage pageKey="partner" />} />
+            <Route path="/case-studies" element={<MarketingPage pageKey="caseStudies" />} />
+            <Route path="/try-event" element={<MarketingPage pageKey="tryEvent" />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />
             <Route
               path="/terms-and-conditions"
@@ -232,6 +243,8 @@ const App = () => (
             />
             <Route
               path="/admin/events/:eventId" element={<ProtectedAdminRoute><AdminEventDetail /></ProtectedAdminRoute>} />
+            <Route
+              path="/admin/website-pages" element={<ProtectedAdminRoute><AdminMarketingPages /></ProtectedAdminRoute>} />
             <Route
               path="/admin/settings"
               element={
@@ -414,7 +427,11 @@ const App = () => (
               }
             />
             <Route
-              path="/photographer/event/:eventId/experience"
+              path="/photographer/event/:eventId/manage" element={<WorkspaceRoute workspace="planner"><Phase2Settings /></WorkspaceRoute>} />
+              <Route path="/photographer/event/:eventId/package" element={<WorkspaceRoute workspace="planner"><EventPackage /></WorkspaceRoute>} />
+              <Route path="/photographer/live/:eventId" element={<WorkspaceRoute workspace="planner"><LiveConsole /></WorkspaceRoute>} />
+              <Route
+                path="/photographer/event/:eventId/experience"
               element={
                 <WorkspaceRoute workspace="photographer">
                   <Phase2Settings />

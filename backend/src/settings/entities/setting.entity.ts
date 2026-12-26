@@ -9,6 +9,9 @@ export class Setting {
   @Prop({ required: true, unique: true, default: 'website' })
   key: string;
 
+  @Prop({ type: Object, default: () => defaultWebsiteSettings.marketingPages })
+  marketingPages: Record<string, unknown>;
+
   @Prop({ type: Object, default: () => defaultWebsiteSettings.site })
   site: Record<string, unknown>;
 

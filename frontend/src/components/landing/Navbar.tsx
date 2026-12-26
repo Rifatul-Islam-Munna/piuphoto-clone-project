@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSiteSettings } from "./site-settings-context";
+import { coreMarketingKeys, marketingPageRoutes } from "@/lib/marketing-pages";
 
 type UserInfo = {
   _id: string;
@@ -33,8 +34,9 @@ const Navbar = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { settings, language, setLanguage, t } = useSiteSettings();
-  const brandLetter =
-    settings.site.title?.trim()?.charAt(0)?.toLowerCase() || "n";
+  const primaryRoutes = new Set<string>(coreMarketingKeys.map(key => marketingPageRoutes[key]));
+  const primaryItems = settings.navbar.menuItems.filter(item => primaryRoutes.has(item.href));
+  const moreItems = settings.navbar.menuItems.filter(item => !primaryRoutes.has(item.href));
   const dashboardPath =
     user?.role === "admin"
       ? "/admin/dashboard"
@@ -96,27 +98,15 @@ const Navbar = () => {
     <nav className="fixed top-0 left-0 right-0 z-50 bg-card/80 backdrop-blur-md border-b border-border">
       <div className="container-custom">
         <div className="flex items-center justify-between h-16 lg:h-20">
-          <a href="#" className="flex items-center gap-2">
-            {settings.site.logoUrl ? (
-              <img
-                src={settings.site.logoUrl}
-                alt={settings.site.title}
-                className="h-8 w-8 rounded-lg object-cover"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
-                <span className="text-primary-foreground font-bold text-lg">
-                  {brandLetter}
-                </span>
-              </div>
-            )}
+          <Link to="/" className="flex shrink-0 items-center gap-2">
+            <img src={settings.site.logoUrl || "/aipix-icon.jpg"} alt={settings.site.title} className="size-9 rounded-lg bg-card object-contain" />
             <span className="font-bold text-xl text-foreground">
               {settings.site.title}
             </span>
-          </a>
+          </Link>
 
-          <div className="hidden lg:flex items-center gap-1">
-            {settings.navbar.menuItems.map((item) =>
+          <div className="hidden xl:flex min-w-0 flex-1 items-center justify-center gap-0.5">
+            {primaryItems.map((item) =>
               item.href.startsWith("#") ? (
                 <a
                   key={`${item.href}-${item.label.en}`}
@@ -133,15 +123,17 @@ const Navbar = () => {
                 <Link
                   key={`${item.href}-${item.label.en}`}
                   to={item.href}
-                  className="px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  aria-current={location.pathname === item.href ? "page" : undefined}
+                  className={cn("whitespace-nowrap rounded-lg px-2 py-2 text-[13px] font-medium transition-colors hover:text-primary", location.pathname === item.href ? "bg-primary/10 text-primary" : "text-muted-foreground")}
                 >
                   {t(item.label)}
                 </Link>
               ),
             )}
+            {moreItems.length > 0 && <DropdownMenu><DropdownMenuTrigger asChild><button className="flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-2 text-[13px] font-medium text-muted-foreground hover:text-primary">More<ChevronDown className="size-3" /></button></DropdownMenuTrigger><DropdownMenuContent align="end">{moreItems.map(item => item.href.startsWith("#") ? <DropdownMenuItem key={item.href} onClick={() => goToSection(item.href)}>{t(item.label)}</DropdownMenuItem> : <DropdownMenuItem key={item.href} asChild><Link to={item.href}>{t(item.label)}</Link></DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>}
           </div>
 
-          <div className="hidden lg:flex items-center gap-4">
+          <div className="hidden xl:flex shrink-0 items-center gap-3">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors">
@@ -203,7 +195,7 @@ const Navbar = () => {
 
           <button
             onClick={() => setIsOpen(!isOpen)}
-            className="lg:hidden p-2 text-foreground"
+            className="xl:hidden p-2 text-foreground"
             aria-label="Toggle menu"
           >
             {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
@@ -212,8 +204,8 @@ const Navbar = () => {
 
         <div
           className={cn(
-            "lg:hidden overflow-hidden transition-all duration-300",
-            isOpen ? "max-h-[500px] pb-6" : "max-h-0",
+            "xl:hidden transition-all duration-300",
+            isOpen ? "max-h-[calc(100dvh-80px)] overflow-y-auto pb-6" : "max-h-0 overflow-hidden",
           )}
         >
           <div className="flex flex-col gap-2 pt-4">

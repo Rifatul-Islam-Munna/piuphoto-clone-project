@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Camera,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import PlannerLayout from "./PlannerLayout";
+import WorkspaceLayout from "@/components/WorkspaceLayout";
 
 type TransferRow = {
   _id: string;
@@ -96,6 +96,7 @@ const formatElapsed = (started?: string, ended?: string) => {
   return `${hours}h ${minutes % 60}m`;
 };
 export default function LiveConsole() {
+  const photographer = useLocation().pathname.startsWith("/photographer/");
   const { eventId = "" } = useParams();
   const [rows, setRows] = useState<TransferRow[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
@@ -201,12 +202,12 @@ export default function LiveConsole() {
   }, [filter, rows]);
 
   return (
-    <PlannerLayout>
+    <WorkspaceLayout>
       <div className="space-y-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <Button variant="outline" size="icon" asChild>
-              <Link to="/planner/dashboard">
+              <Link to={photographer ? "/photographer/dashboard" : "/planner/dashboard"}>
                 <ArrowLeft className="h-4 w-4" />
               </Link>
             </Button>
@@ -228,7 +229,7 @@ export default function LiveConsole() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" asChild>
-              <Link to={`/planner/event/${eventId}/experience`}>
+              <Link to={photographer ? `/photographer/event/${eventId}/manage` : `/planner/event/${eventId}/experience`}>
                 <ShieldCheck className="mr-2 h-4 w-4" />
                 Delivery & privacy
               </Link>
@@ -461,6 +462,6 @@ export default function LiveConsole() {
           </CardContent>
         </Card>
       </div>
-    </PlannerLayout>
+    </WorkspaceLayout>
   );
 }

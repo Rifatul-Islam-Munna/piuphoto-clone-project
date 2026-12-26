@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { ArrowLeft, Download, Loader2, Package, X } from "lucide-react";
 import { toast } from "sonner";
-import PlannerLayout from "./PlannerLayout";
+import WorkspaceLayout from "@/components/WorkspaceLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,7 @@ type EventDetails = { _id: string; title: string };
 type Album = { _id: string; title: string };
 
 export default function EventPackage() {
+  const photographer = useLocation().pathname.startsWith("/photographer/");
   const { eventId = "" } = useParams();
   const [album, setAlbum] = useState("all");
   const [busy, setBusy] = useState(false);
@@ -60,8 +61,8 @@ export default function EventPackage() {
       if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "Could not create ZIP");
     } finally { setBusy(false); setProgress(""); abort.current = undefined; }
   }
-  return <PlannerLayout><div className="mx-auto max-w-3xl space-y-6">
-    <Button variant="ghost" asChild><Link to="/planner/dashboard"><ArrowLeft className="mr-2 size-4" /> All events</Link></Button>
+  return <WorkspaceLayout><div className="mx-auto max-w-3xl space-y-6">
+    <Button variant="ghost" asChild><Link to={photographer ? "/photographer/dashboard" : "/planner/dashboard"}><ArrowLeft className="mr-2 size-4" /> All events</Link></Button>
     <div><h1 className="text-2xl font-semibold">Download package</h1><p className="mt-1 text-sm text-muted-foreground">{title}</p></div>
     <Card><CardContent className="space-y-5 p-6">
       <div className="flex items-start gap-4"><span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Package className="size-6" /></span><div><h2 className="font-semibold">Export event media</h2><p className="mt-1 text-sm text-muted-foreground">Create a ZIP of the original files accessible to your account. Select a photo set or export the entire event.</p></div></div>
@@ -70,5 +71,5 @@ export default function EventPackage() {
       <div className="flex flex-wrap gap-2"><Button onClick={download} disabled={busy || !eventId || event.isError || event.isLoading}>{busy ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Download className="mr-2 size-4" />} Create ZIP</Button>{busy && <Button variant="outline" onClick={() => abort.current?.abort()}><X className="mr-2 size-4" /> Cancel</Button>}{ready && <Button variant="outline" asChild><a href={ready.objectUrl} download={ready.fileName}><Download className="mr-2 size-4" /> Save ZIP ({ready.count} files)</a></Button>}</div>
       <p className="text-xs text-muted-foreground">Large exports work best in a browser that can stream directly to disk. Otherwise, export smaller photo sets.</p>
     </CardContent></Card>
-  </div></PlannerLayout>;
+  </div></WorkspaceLayout>;
 }

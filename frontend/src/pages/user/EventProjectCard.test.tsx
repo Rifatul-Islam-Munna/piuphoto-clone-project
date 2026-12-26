@@ -30,3 +30,30 @@ describe("Event project card", () => {
     expect(cb.onDelete).toHaveBeenCalledOnce();
   });
 });
+
+describe("Photographer event cards", () => {
+  it("keeps all management links in the photographer workspace for solo events", () => {
+    const onShare = vi.fn();
+    render(<MemoryRouter><EventProjectCard event={event} workspace="photographer" onShare={onShare} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: "Event settings" })).toHaveAttribute("href", "/photographer/event/event-123/manage");
+    expect(screen.getByRole("link", { name: "Manage photos" })).toHaveAttribute("href", "/photographer/gallery?eventId=event-123&scope=managed");
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/photographer/retouch?eventId=event-123&scope=managed&mode=review");
+    expect(screen.getByRole("link", { name: "Package" })).toHaveAttribute("href", "/photographer/event/event-123/package");
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect(onShare).toHaveBeenCalledOnce();
+  });
+  it("does not expose event management or destructive actions for assigned photographers", () => {
+    const onShare = vi.fn();
+    render(<MemoryRouter><EventProjectCard event={event} workspace="photographer" assignedRole="photographer" onShare={onShare} /></MemoryRouter>);
+    expect(screen.getByText("Assigned")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Manage photos" })).toHaveAttribute("href", "/photographer/gallery?eventId=event-123&scope=assigned");
+    expect(screen.getByRole("link", { name: "Retouch" })).toHaveAttribute("href", "/photographer/retouch?eventId=event-123&scope=assigned");
+    expect(screen.queryByRole("link", { name: "Event settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Package" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Duplicate" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    expect(onShare).toHaveBeenCalledOnce();
+  });
+});

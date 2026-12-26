@@ -1,113 +1,31 @@
-import { Instagram, Twitter, Linkedin, Youtube, Facebook } from "lucide-react";
+import { Link } from "react-router-dom";
+import type { ReactNode } from "react";
 import { useSiteSettings } from "./site-settings-context";
+import type { LocalizedLink } from "@/lib/site-settings";
 
-const socialLinks = [
-  { icon: Instagram, href: "#", label: "Instagram" },
-  { icon: Twitter, href: "#", label: "Twitter" },
-  { icon: Facebook, href: "#", label: "Facebook" },
-  { icon: Linkedin, href: "#", label: "LinkedIn" },
-  { icon: Youtube, href: "#", label: "YouTube" },
-];
-
+function FooterLink({ href, children, className }: { href: string; children: ReactNode; className: string }) {
+  if (href.startsWith("/") && !href.startsWith("//")) return <Link to={href} className={className}>{children}</Link>;
+  if (href.startsWith("#") && href !== "#") return <Link to={"/?section=" + encodeURIComponent(href.slice(1))} className={className}>{children}</Link>;
+  if (/^(https?:\/\/|mailto:|tel:)/i.test(href)) return <a href={href} className={className}>{children}</a>;
+  return <span className={className}>{children}</span>;
+}
+const unique = (links: LocalizedLink[]) => links.filter((link, i) => Boolean(link.href && link.href !== "#") && links.findIndex(row => row.href === link.href) === i);
 const Footer = () => {
   const { settings, t } = useSiteSettings();
-  const brandLetter = settings.site.title?.trim()?.charAt(0)?.toLowerCase() || "n";
-
-  return (
-    <footer className="bg-dark-section text-white py-16 px-6">
-      <div className="container-custom">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-12">
-          <div>
-            <a href="#" className="flex items-center gap-2 mb-4">
-              {settings.site.logoUrl ? (
-                <img
-                  src={settings.site.logoUrl}
-                  alt={settings.site.title}
-                  className="h-8 w-8 rounded-lg object-cover"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
-                  <span className="text-white font-bold text-lg">{brandLetter}</span>
-                </div>
-              )}
-              <span className="font-bold text-xl">{settings.site.title}</span>
-            </a>
-            <p className="text-white/60 text-sm leading-relaxed mb-6">
-              {t(settings.footer.description)}
-            </p>
-            <div className="flex gap-3">
-              {socialLinks.map(({ icon: Icon, href, label }) => (
-                <a
-                  key={label}
-                  href={href}
-                  className="w-10 h-10 rounded-lg border border-white/10 flex items-center justify-center text-white/60 hover:text-white hover:border-white/30 transition-colors"
-                  aria-label={label}
-                >
-                  <Icon className="w-5 h-5" />
-                </a>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <h4 className="font-semibold text-white mb-4">{t(settings.footer.featuresHeading)}</h4>
-            <ul className="space-y-3">
-              {settings.footer.featuresLinks.map((link) => (
-                <li key={`${link.href}-${link.label.en}`}>
-                  <a href={link.href} className="text-white/60 text-sm hover:text-white transition-colors">
-                    {t(link.label)}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div>
-            <h4 className="font-semibold text-white mb-4">{t(settings.footer.companyHeading)}</h4>
-            <ul className="space-y-3">
-              {settings.footer.companyLinks.map((link) => (
-                <li key={`${link.href}-${link.label.en}`}>
-                  <a href={link.href} className="text-white/60 text-sm hover:text-white transition-colors">
-                    {t(link.label)}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div>
-            <h4 className="font-semibold text-white mb-4">{t(settings.footer.contactHeading)}</h4>
-            <ul className="space-y-3">
-              {settings.footer.contactLinks.map((link) => (
-                <li key={`${link.href}-${link.label.en}`}>
-                  <a href={link.href} className="text-white/60 text-sm hover:text-white transition-colors">
-                    {t(link.label)}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-
-        <div className="border-t border-white/10 pt-8 flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-white/40 text-sm">
-            {t(settings.footer.copyrightText)}
-          </p>
-          <div className="flex gap-6">
-            {settings.footer.legalLinks.map((link) => (
-              <a
-                key={`${link.href}-${link.label.en}`}
-                href={link.href}
-                className="text-white/40 text-sm hover:text-white transition-colors"
-              >
-                {t(link.label)}
-              </a>
-            ))}
-          </div>
-        </div>
+  const features = unique([...settings.footer.featuresLinks, ...settings.navbar.menuItems]);
+  const company = unique(settings.footer.companyLinks);
+  const legal = unique(settings.footer.legalLinks);
+  const contact = settings.footer.contactLinks;
+  const linkClass = "block break-words text-white/65 text-sm transition-colors hover:text-white";
+  return <footer className="border-t border-white/10 bg-dark-section px-6 py-12 text-white sm:py-16">
+    <div className="container-custom">
+      <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1fr_1.65fr_1fr]">
+        <div><Link to="/" className="mb-4 flex items-center gap-2.5"><img src={settings.site.logoUrl || "/aipix-icon.jpg"} alt={settings.site.title} className="size-9 rounded-lg bg-white object-contain p-0.5" /><span className="text-xl font-bold">{settings.site.title}</span></Link><p className="max-w-xs text-sm leading-relaxed text-white/65">{t(settings.footer.description)}</p></div>
+        <div><h4 className="mb-4 font-semibold">{t(settings.footer.featuresHeading)}</h4><ul className="grid grid-cols-2 gap-x-5 gap-y-3">{features.map(link => <li key={link.href}><FooterLink href={link.href} className={linkClass}>{t(link.label)}</FooterLink></li>)}</ul></div>
+        <div className="space-y-7">{company.length > 0 && <div><h4 className="mb-3 font-semibold">{t(settings.footer.companyHeading)}</h4><ul className="space-y-2">{company.map(link => <li key={link.href}><FooterLink href={link.href} className={linkClass}>{t(link.label)}</FooterLink></li>)}</ul></div>}{contact.length > 0 && <div><h4 className="mb-3 font-semibold">{t(settings.footer.contactHeading)}</h4><ul className="space-y-2">{contact.map((link,i) => <li key={link.href+i}><FooterLink href={link.href} className={linkClass}>{t(link.label)}</FooterLink></li>)}</ul></div>}</div>
       </div>
-    </footer>
-  );
+      <div className="mt-10 flex flex-col items-start justify-between gap-4 border-t border-white/10 pt-6 text-sm sm:flex-row sm:items-center"><p className="text-white/50">{t(settings.footer.copyrightText).replace(/Â©/g,"©")}</p><div className="flex flex-wrap gap-x-5 gap-y-2">{legal.map(link => <FooterLink key={link.href} href={link.href} className="text-white/60 text-sm hover:text-white">{t(link.label)}</FooterLink>)}</div></div>
+    </div>
+  </footer>;
 };
-
 export default Footer;

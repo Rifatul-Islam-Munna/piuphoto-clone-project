@@ -1,27 +1,24 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
-import {
-  CalendarDays,
-  Camera,
-  CheckCircle2,
-  Clock3,
-  Loader2,
-  ShieldCheck,
-  Smartphone,
-} from "lucide-react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation } from "react-router-dom";
+import { Camera, CalendarDays, Inbox, Loader2, MoreHorizontal, Smartphone, Images, Scissors, ShoppingBag, BarChart3 } from "lucide-react";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
-import { PatchRequestAxios } from "@/api-hooks/api-hooks";
+import { GetRequestAxios, PatchRequestAxios } from "@/api-hooks/api-hooks";
 import { useWorkspaceAccess } from "@/hooks/use-workspace-access";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import QRCode from "qrcode";
 import { toast } from "sonner";
 import PhotographerLayout from "./PhotographerLayout";
+import UserDashboard from "../user/UserDashboard";
+import EventProjectCard, { type ProjectEvent } from "../user/EventProjectCard";
 
 type LegacyInvitation = {
   _id: string;
   status: "pending" | "accepted";
-  event?: { _id?: string; title?: string; description?: string } | null;
+  event?: Partial<ProjectEvent> | null;
   inviter?: { name?: string; email?: string } | null;
 };
 
@@ -36,7 +33,7 @@ type Membership = {
   role: string;
   status: string;
   canPublish?: boolean;
-  eventId?: { _id?: string; title?: string; description?: string } | null;
+  eventId?: Partial<ProjectEvent> | null;
   assignedAlbumIds?: Array<{ _id?: string; title?: string }>;
 };
 
@@ -44,7 +41,10 @@ type MembershipResponse = { data: Membership[]; totalItems: number };
 
 export default function PhotographerDashboard() {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const view = pathname.endsWith("/sessions") ? "owned" : pathname.endsWith("/invitations") ? "invitations" : new URLSearchParams(search).get("view") === "assigned" ? "assigned" : "all";
+  const [shareEvent, setShareEvent] = useState<ProjectEvent | null>(null);
+  const [qrs, setQrs] = useState<string[]>([]);
   const workspaceAccess = useWorkspaceAccess();
   const invitations = useQueryWrapper<InvitationResponse>(
     ["photographer-invitations"],
@@ -72,6 +72,8 @@ export default function PhotographerDashboard() {
       queryClient.invalidateQueries({ queryKey: ["photographer-invitations"] });
       queryClient.invalidateQueries({ queryKey: ["photographer-memberships"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-access"] });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["photographer-event-details"] });
       toast.success("Event joined");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -91,6 +93,9 @@ export default function PhotographerDashboard() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["photographer-memberships"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-access"] });
+      queryClient.invalidateQueries({ queryKey: ["photographer-invitations"] });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["photographer-event-details"] });
       toast.success("Team invitation accepted");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -112,208 +117,85 @@ export default function PhotographerDashboard() {
   );
   const loading = invitations.isLoading || memberships.isLoading;
 
+  const assigned = new Map<string, { event: ProjectEvent; role: string; sets?: string[]; canPublish?: boolean }>();
+  for (const member of activeMemberships) {
+    const e = member.eventId;
+    if (e?._id) assigned.set(e._id, { event: { ...e, _id: e._id, title: e.title || "Event" }, role: member.role, sets: member.assignedAlbumIds?.map(a => a.title || "Category"), canPublish: member.canPublish });
+  }
+  for (const invite of invitations.data?.data || []) {
+    const e = invite.event;
+    if (invite.status === "accepted" && e?._id && !assigned.has(e._id)) assigned.set(e._id, { event: { ...e, _id: e._id, title: e.title || "Event" }, role: "photographer" });
+  }
+  const assignedIds = [...assigned.keys()].sort();
+  const details = useQuery({
+    queryKey: ["photographer-event-details", assignedIds],
+    enabled: assignedIds.length > 0 && view !== "owned" && view !== "invitations",
+    staleTime: 60000,
+    queryFn: async () => {
+      const found: ProjectEvent[] = [];
+      for (let page = 1; ; page++) {
+        const [res, error] = await GetRequestAxios<{ data: ProjectEvent[]; totalItems: number }>("/event/my-events?page=" + page + "&limit=100", { withToken: true, withCredentials: true });
+        if (error || !res) throw new Error("Could not load event covers");
+        const rows = res.data || [];
+        found.push(...rows.filter(e => assignedIds.includes(e._id)));
+        if (found.length >= assignedIds.length || rows.length === 0 || page * 100 >= res.totalItems || rows.length < 100) break;
+      }
+      return found;
+    },
+  });
+  const pendingCount = pending.length + pendingMemberships.length;
+  const share = async (event: ProjectEvent) => {
+    setShareEvent(event); setQrs([]);
+    const url = window.location.origin + window.location.pathname + "#/event/" + event._id;
+    try { setQrs(await Promise.all([QRCode.toDataURL(url, { width: 480, margin: 2 }), QRCode.toDataURL(url + "?face=1", { width: 480, margin: 2 })])); }
+    catch { toast.error("Could not generate QR codes"); }
+  };
+  const shareUrl = shareEvent ? window.location.origin + window.location.pathname + "#/event/" + shareEvent._id : "";
+  const tabs = [
+    { key: "all", label: "All events", to: "/photographer/dashboard" },
+    { key: "owned", label: "My sessions", to: "/photographer/sessions" },
+    { key: "assigned", label: "Assignments", to: "/photographer/dashboard?view=assigned", count: assigned.size },
+    { key: "invitations", label: "Invitations", to: "/photographer/invitations", count: pendingCount },
+  ];
+  const showOwned = view === "all" || view === "owned";
+  const showAssigned = view === "assigned" || (view === "all" && (assigned.size > 0 || !workspaceAccess.data?.planner));
+  const showInvitations = view === "invitations" || (view === "all" && pendingCount > 0);
   return (
     <PhotographerLayout>
       <div className="space-y-6">
-        <section className="flex flex-col gap-4 rounded-2xl border bg-background p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-medium text-muted-foreground">
-              Photographer workspace
-            </p>
-            <h1 className="mt-1 text-2xl font-bold">
-              Shoot. Transfer. Keep moving.
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              Events and assignments live here. Camera connection and the
-              real-time transfer list stay in the mobile shooting app.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h1 className="text-2xl font-semibold tracking-tight">Photography workspace</h1><p className="mt-1 text-sm text-muted-foreground">Manage your sessions and shooting assignments from one place.</p></div>
+          <div className="flex items-center gap-2">
+            <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex"><Smartphone className="size-4" /> Capture via mobile app</span>
+            <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" className="gap-2"><MoreHorizontal className="size-4" /> Workspace tools</Button></DropdownMenuTrigger><DropdownMenuContent align="end">
+              <DropdownMenuItem asChild><Link to="/photographer/gallery"><Images className="mr-2 size-4" /> Galleries</Link></DropdownMenuItem>
+              <DropdownMenuItem asChild><Link to="/photographer/retouch"><Scissors className="mr-2 size-4" /> Retouch</Link></DropdownMenuItem>
+              <DropdownMenuItem asChild><Link to="/photographer/store"><ShoppingBag className="mr-2 size-4" /> Store</Link></DropdownMenuItem>
+              <DropdownMenuItem asChild><Link to="/photographer/analytics"><BarChart3 className="mr-2 size-4" /> Analytics</Link></DropdownMenuItem>
+            </DropdownMenuContent></DropdownMenu>
           </div>
-          <div className="flex items-center gap-3 rounded-xl bg-muted/50 px-4 py-3">
-            <Smartphone className="h-5 w-5" />
-            <div>
-              <p className="text-sm font-semibold">Mobile shooting app</p>
-              <p className="text-xs text-muted-foreground">
-                Use OTG or wireless as before
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {workspaceAccess.data?.planner ? (
-          <Card className="border-primary/25 bg-primary/5">
-            <CardContent className="flex flex-col gap-4 p-5 md:flex-row md:items-center md:justify-between">
-              <div>
-                <p className="font-semibold">Solo photographer mode is enabled</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Create your own events without a planner invitation, then manage galleries, password protection, retouch, store, analytics and API from this photographer account.
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap gap-2">
-                <Button onClick={() => navigate("/planner/dashboard")}>
-                  <CalendarDays className="mr-2 h-4 w-4" />
-                  My solo events
-                </Button>
-                <Button variant="outline" onClick={() => navigate("/planner/gallery")}>
-                  <ShieldCheck className="mr-2 h-4 w-4" />
-                  Gallery tools
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        ) : null}
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Assigned events</CardTitle>
-            </CardHeader>
-            <CardContent className="text-3xl font-bold">
-              {activeMemberships.length}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Pending invites</CardTitle>
-            </CardHeader>
-            <CardContent className="text-3xl font-bold">
-              {pending.length + pendingMemberships.length}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Camera workflow</CardTitle>
-            </CardHeader>
-            <CardContent className="flex items-center gap-2 text-sm font-semibold">
-              <CheckCircle2 className="h-5 w-5" /> Existing OTG / wireless
-              preserved
-            </CardContent>
-          </Card>
         </div>
-
-        {loading ? (
-          <div className="flex min-h-48 items-center justify-center rounded-2xl border bg-background">
-            <Loader2 className="h-7 w-7 animate-spin" />
-          </div>
-        ) : (
-          <div className="grid gap-5 xl:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle>My shooting assignments</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {activeMemberships.length === 0 ? (
-                  <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-                    No active event assignment yet.
-                  </p>
-                ) : (
-                  activeMemberships.map((member) => (
-                    <div key={member._id} className="rounded-xl border p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="font-semibold">
-                            {member.eventId?.title || "Event"}
-                          </p>
-                          <p className="mt-1 text-sm text-muted-foreground">
-                            {member.eventId?.description ||
-                              "Ready for live capture"}
-                          </p>
-                        </div>
-                        <Badge variant="secondary">
-                          {member.role.replace(/_/g, " ")}
-                        </Badge>
-                      </div>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {(member.assignedAlbumIds || []).length > 0 ? (
-                          member.assignedAlbumIds!.map((album) => (
-                            <Badge
-                              key={album._id || album.title}
-                              variant="outline"
-                            >
-                              {album.title || "Category"}
-                            </Badge>
-                          ))
-                        ) : (
-                          <Badge variant="outline">
-                            All assigned categories
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Invitations</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {pending.length === 0 && pendingMemberships.length === 0 ? (
-                  <p className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
-                    No invitation waiting for you.
-                  </p>
-                ) : null}
-                {pending.map((invite) => (
-                  <div
-                    key={invite._id}
-                    className="flex items-center justify-between gap-4 rounded-xl border p-4"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">
-                        {invite.event?.title || "Event invitation"}
-                      </p>
-                      <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-                        <Clock3 className="h-3.5 w-3.5" />
-                        From{" "}
-                        {invite.inviter?.name ||
-                          invite.inviter?.email ||
-                          "Event Planner"}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={acceptMutation.isPending}
-                      onClick={() => acceptMutation.mutate(invite._id)}
-                    >
-                      {acceptMutation.isPending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        "Join"
-                      )}
-                    </Button>
-                  </div>
-                ))}
-                {pendingMemberships.map((member) => (
-                  <div
-                    key={member._id}
-                    className="flex items-center justify-between gap-4 rounded-xl border p-4"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">
-                        {member.eventId?.title || "Team invitation"}
-                      </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Role: {member.role.replace(/_/g, " ")}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={acceptMemberMutation.isPending}
-                      onClick={() => acceptMemberMutation.mutate(member._id)}
-                    >
-                      {acceptMemberMutation.isPending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        "Join"
-                      )}
-                    </Button>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          </div>
-        )}
+        <nav aria-label="Photography events" className="flex flex-wrap gap-1 rounded-xl border bg-card p-1.5">
+          {tabs.map(tab => <Link key={tab.key} to={tab.to} aria-current={view === tab.key ? "page" : undefined} className={cn("flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-muted sm:px-4", view === tab.key ? "bg-primary/10 text-primary" : "text-muted-foreground")}>{tab.label}{tab.count != null && tab.count > 0 && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">{tab.count}</span>}</Link>)}
+        </nav>
+        {showOwned && (workspaceAccess.isLoading ? <div className="flex h-32 items-center justify-center"><Loader2 className="size-6 animate-spin" /></div> : workspaceAccess.isError ? <div className="rounded-xl border bg-card p-5 text-sm">Could not load workspace access. <Button variant="outline" size="sm" onClick={() => workspaceAccess.refetch()}>Retry</Button></div> : workspaceAccess.data?.planner ? <UserDashboard workspace="photographer" embedded /> : view === "owned" ? <div className="rounded-2xl border bg-card px-6 py-12 text-center"><CalendarDays className="mx-auto mb-3 size-9 text-primary" /><h2 className="font-semibold">Create your own sessions</h2><p className="mt-1 text-sm text-muted-foreground">Activate a photographer plan that includes event creation.</p><Button asChild className="mt-4"><Link to="/photographer/plans">View photographer plans</Link></Button></div> : null)}
+        {(showAssigned || showInvitations) && loading && <div className="flex h-24 items-center justify-center"><Loader2 className="size-6 animate-spin text-primary" /></div>}
+        {(invitations.isError || memberships.isError) && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm"><span>Could not load all assignments and invitations.</span><Button variant="outline" size="sm" onClick={() => { void invitations.refetch(); void memberships.refetch(); }}>Retry</Button></div>}
+        {showAssigned && !loading && <section className="space-y-4">
+          <div><h2 className="text-xl font-semibold">Shooting assignments</h2><p className="mt-1 text-sm text-muted-foreground">{assigned.size} assigned events</p></div>
+          {assigned.size ? <div className="grid gap-5 md:grid-cols-2">{[...assigned.values()].map(({ event, role, sets, canPublish }) => <EventProjectCard key={event._id} workspace="photographer" event={details.data?.find(row => row._id === event._id) || event} assignedRole={role} assignedSets={sets} canPublish={canPublish} onShare={() => void share(event)} />)}</div> : <div className="rounded-2xl border border-dashed bg-card px-6 py-12 text-center"><Camera className="mx-auto mb-3 size-9 text-primary/70" /><h3 className="font-semibold">No shooting assignments yet</h3><p className="mt-1 text-sm text-muted-foreground">Accept an invitation to access an event.</p><Button variant="outline" asChild className="mt-4"><Link to="/photographer/invitations">View invitations</Link></Button></div>}
+        </section>}
+        {showInvitations && !loading && <section className="space-y-4"><h2 className="text-xl font-semibold">Invitations</h2>
+          {pendingCount === 0 ? <div className="rounded-2xl border border-dashed bg-card px-6 py-12 text-center"><Inbox className="mx-auto mb-3 size-9 text-primary/70" /><h3 className="font-semibold">You're all caught up</h3><p className="mt-1 text-sm text-muted-foreground">No invitations waiting for you.</p></div> : <div className="grid gap-4 md:grid-cols-2">
+            {pending.map(invite => <div key={invite._id} className="flex items-center justify-between gap-4 rounded-xl border bg-card p-5"><div className="min-w-0"><p className="truncate font-semibold">{invite.event?.title || "Event invitation"}</p><p className="mt-1 text-xs text-muted-foreground">From {invite.inviter?.name || invite.inviter?.email || "Event planner"}</p></div><Button size="sm" disabled={acceptMutation.isPending} onClick={() => acceptMutation.mutate(invite._id)}>Join event</Button></div>)}
+            {pendingMemberships.map(member => <div key={member._id} className="flex items-center justify-between gap-4 rounded-xl border bg-card p-5"><div className="min-w-0"><p className="truncate font-semibold">{member.eventId?.title || "Team invitation"}</p><p className="mt-1 text-xs capitalize text-muted-foreground">{member.role.replace(/_/g, " ")}</p></div><Button size="sm" disabled={acceptMemberMutation.isPending} onClick={() => acceptMemberMutation.mutate(member._id)}>Join event</Button></div>)}
+          </div>}
+        </section>}
+        <Dialog open={Boolean(shareEvent)} onOpenChange={open => { if (!open) setShareEvent(null); }}>
+          <DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Share {shareEvent?.title}</DialogTitle><DialogDescription>Share the gallery or personal face-delivery link.</DialogDescription></DialogHeader>
+            <div className="grid gap-4 sm:grid-cols-2">{["Session gallery", "Face delivery"].map((label, i) => <div key={label} className="space-y-3 rounded-xl border p-4 text-center"><p className="font-medium">{label}</p>{qrs[i] ? <img src={qrs[i]} alt={label + " QR code"} className="mx-auto w-full max-w-48" /> : <Loader2 className="mx-auto size-8 animate-spin" />}<div className="flex flex-wrap justify-center gap-2"><Button variant="outline" size="sm" onClick={async () => { try { await navigator.clipboard.writeText(shareUrl + (i ? "?face=1" : "")); toast.success("Link copied"); } catch { toast.error("Could not copy link"); } }}>Copy link</Button><Button size="sm" disabled={!qrs[i]} asChild={Boolean(qrs[i])}>{qrs[i] ? <a href={qrs[i]} download={(shareEvent?.title || "event") + "-" + (i ? "face" : "gallery") + "-qr.png"}>Download QR</a> : "Download QR"}</Button></div></div>)}</div>
+          </DialogContent>
+        </Dialog>
       </div>
     </PhotographerLayout>
   );

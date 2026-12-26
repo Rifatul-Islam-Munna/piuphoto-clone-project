@@ -104,7 +104,7 @@ export default function Phase2Settings() {
   const { eventId = "" } = useParams();
   const { pathname } = useLocation();
   const isPhotographer = pathname.startsWith("/photographer/");
-  const backHref = isPhotographer ? "/photographer/sessions" : "/planner/dashboard";
+  const backHref = isPhotographer ? "/photographer/dashboard" : "/planner/dashboard";
   const queryClient = useQueryClient();
   const settingsQuery = useQueryWrapper<{ data: EventSettings }>(
     ["phase2-settings", eventId],
@@ -362,7 +362,7 @@ export default function Phase2Settings() {
           </div>
         </div>
 
-        {!isPhotographer && <EventBasicsSettings key={eventId} eventId={eventId} />}
+        {(!isPhotographer || pathname.endsWith("/manage")) && <EventBasicsSettings key={eventId} eventId={eventId} />}
         <div className="grid gap-4 sm:grid-cols-3">
           <Card>
             <CardContent className="flex items-center gap-3 p-4">

@@ -412,8 +412,10 @@ export default function Phase2Gallery() {
               disabled={!selectedEventId}
               onClick={() => {
                 if (selectedEventId) {
-                  const role = JSON.parse(localStorage.getItem("user") || "{}").role;
-                  window.location.hash = role === "photographer" ? `#/photographer/event/${selectedEventId}/experience` : `#/planner/event/${selectedEventId}/experience`;
+                  const route = window.location.hash;
+                  const photographer = route.startsWith("#/photographer/");
+                  const managed = route.includes("scope=managed");
+                  window.location.hash = photographer ? `#/photographer/event/${selectedEventId}/${managed ? "manage" : "experience"}` : `#/planner/event/${selectedEventId}/experience`;
                 }
               }}
             >

@@ -15,6 +15,11 @@ export class CreateSettingDto {
   @ApiPropertyOptional({ type: Object })
   @IsOptional()
   @IsObject()
+  marketingPages?: Record<string, unknown>;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  @IsObject()
   navbar?: Record<string, unknown>;
 
   @ApiPropertyOptional({ type: Object })

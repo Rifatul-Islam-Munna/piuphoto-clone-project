@@ -123,22 +123,28 @@ function AccountFooter({ workspace }: { workspace: string }) {
 function ProjectNavigation() {
   const { pathname, search } = useLocation();
   const params = new URLSearchParams(search);
-  const match = pathname.match(/^\/planner\/(?:event|live)\/([^/]+)/);
+  const photographer = pathname.startsWith("/photographer/");
+  const prefix = photographer ? "/photographer" : "/planner";
+  const match = pathname.match(/^\/(?:planner|photographer)\/(?:event|live)\/([^/]+)/);
   const eventId = match?.[1] || params.get("eventId");
-  if (!eventId || !pathname.startsWith("/planner/")) return null;
+  if (!eventId || !pathname.startsWith(prefix + "/")) return null;
   const id = encodeURIComponent(eventId);
+  const managed = !photographer || params.get("scope") === "managed" || pathname.endsWith("/manage") || pathname.endsWith("/package") || pathname.startsWith(prefix + "/live/");
+  const scope = photographer ? (managed ? "&scope=managed" : "&scope=assigned") : "";
   const items = [
-    { label: "Settings", to: "/planner/event/" + id + "/experience", active: pathname.endsWith("/experience") },
-    { label: "Photos", to: "/planner/gallery?eventId=" + id, active: pathname === "/planner/gallery" },
-    { label: "Retouch", to: "/planner/retouch?eventId=" + id, active: pathname === "/planner/retouch" && params.get("mode") !== "review" },
-    { label: "Review", to: "/planner/retouch?eventId=" + id + "&mode=review", active: pathname === "/planner/retouch" && params.get("mode") === "review" },
-    { label: "Live", to: "/planner/live/" + id, active: pathname.startsWith("/planner/live/") },
-    { label: "Package", to: "/planner/event/" + id + "/package", active: pathname.endsWith("/package") },
-    { label: "Store", to: "/planner/store?eventId=" + id, active: pathname === "/planner/store" },
-    { label: "Analytics", to: "/planner/analytics?eventId=" + id, active: pathname === "/planner/analytics" },
+    ...(managed ? [{ label: "Settings", to: prefix + "/event/" + id + (photographer ? "/manage" : "/experience"), active: pathname.endsWith("/experience") || pathname.endsWith("/manage") }] : []),
+    { label: "Photos", to: prefix + "/gallery?eventId=" + id + scope, active: pathname === prefix + "/gallery" },
+    { label: "Retouch", to: prefix + "/retouch?eventId=" + id + scope, active: pathname === prefix + "/retouch" && params.get("mode") !== "review" },
+    ...(managed || params.get("mode") === "review" ? [{ label: "Review", to: prefix + "/retouch?eventId=" + id + scope + "&mode=review", active: pathname === prefix + "/retouch" && params.get("mode") === "review" }] : []),
+    ...(managed ? [
+      { label: "Live", to: prefix + "/live/" + id, active: pathname.startsWith(prefix + "/live/") },
+      { label: "Package", to: prefix + "/event/" + id + "/package", active: pathname.endsWith("/package") },
+      { label: "Store", to: prefix + "/store?eventId=" + id + scope, active: pathname === prefix + "/store" },
+      { label: "Analytics", to: prefix + "/analytics?eventId=" + id + scope, active: pathname === prefix + "/analytics" },
+    ] : []),
   ];
   return <nav aria-label="Event tools" className="mb-5 flex flex-wrap items-center gap-1.5 rounded-xl border bg-card p-2">
-    <Link to="/planner/dashboard" className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="size-4" /> All events</Link>
+    <Link to={prefix + "/dashboard"} className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="size-4" /> All events</Link>
     <span className="mx-1 h-6 w-px bg-border" />
     {items.map(item => <Link key={item.label} to={item.to} aria-current={item.active ? "page" : undefined} className={cn("rounded-lg px-3 py-2 text-xs font-medium transition-colors hover:bg-muted", item.active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")}>{item.label}</Link>)}
   </nav>;
