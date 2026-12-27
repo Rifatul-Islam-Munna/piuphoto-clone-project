@@ -38,8 +38,11 @@ export function getPlanFeatures(plan: SubscriptionPlan) {
     });
   });
 
+  const features = new Set(plan.features || []);
+  if (features.has("photo.upload") || features.has("photo.gallery")) features.add("photo.editor");
+  if (features.has("photo.aiRetouch") || features.has("custom.enhancer")) features.add("photo.editor.ai");
   return {
-    features: (plan.features || []).map(getFeatureDescription),
+    features: [...features].map(getFeatureDescription),
     limits: Array.from(limits, ([key, value]) => ({ key, label: getLimitDescription(key), value: String(value) })),
   };
 }

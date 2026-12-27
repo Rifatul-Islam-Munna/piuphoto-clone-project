@@ -5,6 +5,8 @@ export const featureMapping = {
   "photo.share": "Photo Sharing",
   "photo.qr": "QR Code Generation",
   "photo.aiRetouch": "AI Retouch",
+  "photo.editor": "Mobile Photo Editor (filters, color, crop & creative tools)",
+  "photo.editor.ai": "Mobile Photo Editor - AI Beauty & Group Photo",
   "custom.enhancer": "Custom AI Enhancer Prompt",
   "event.create": "Create Events",
   "event.live": "Live Album",

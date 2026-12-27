@@ -216,8 +216,8 @@ export class MediaAiService {
     if (qualityScore < 45) reasons.push('Low quality score');
     const aiReviewStatus = reasons.length ? 'flagged' : 'approved';
 
-    return this.images.findByIdAndUpdate(
-      image._id,
+    return this.images.findOneAndUpdate(
+      { _id: image._id, imageUrl: image.imageUrl },
       {
         $set: {
           aiReviewStatus,

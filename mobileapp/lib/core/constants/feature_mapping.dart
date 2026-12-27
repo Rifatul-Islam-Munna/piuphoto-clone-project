@@ -6,6 +6,9 @@ class FeatureMapping {
     'photo.share': 'Photo Sharing',
     'photo.qr': 'QR Code Generation',
     'photo.aiRetouch': 'AI Retouch',
+    'photo.editor':
+        'Mobile Photo Editor (filters, color, crop & creative tools)',
+    'photo.editor.ai': 'Mobile Photo Editor - AI Beauty & Group Photo',
     'photo.aiReview': 'AI Reviewer',
     'photo.aiSearch': 'AI Search',
     'photo.privacy': 'Privacy Protection',
@@ -49,9 +52,14 @@ class FeatureMapping {
 
   static List<String> normalizeFeatures(List<dynamic>? featuresList) {
     if (featuresList == null) return [];
-    return featuresList
-        .map((f) => f is String ? getFeatureDescription(f) : f.toString())
-        .toList();
+    final keys = featuresList.map((f) => f.toString()).toSet();
+    if (keys.contains('photo.upload') || keys.contains('photo.gallery')) {
+      keys.add('photo.editor');
+    }
+    if (keys.contains('photo.aiRetouch') || keys.contains('custom.enhancer')) {
+      keys.add('photo.editor.ai');
+    }
+    return keys.map(getFeatureDescription).toList();
   }
 
   static List<String> normalizePermissions(List<dynamic>? permissions) {

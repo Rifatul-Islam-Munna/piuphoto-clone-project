@@ -167,6 +167,40 @@ export class QdrantFaceService implements OnModuleInit {
     return vectors.length;
   }
 
+  async removeImageReference(eventId: string, imageId: string, oldUrl: string) {
+    this.assertEnabled();
+    const base = '/collections/' + this.collectionName + '/points';
+    let offset: string | number | undefined;
+    do {
+      const response = await this.client.post<{
+        result: { points: Array<{ id: string | number; payload?: FacePayload }>; next_page_offset?: string | number | null }
+      }>(base + '/scroll', {
+        limit: 100, with_payload: true, with_vector: false, offset,
+        filter: { must: [{ key: 'eventId', match: { value: eventId } }],
+          should: [{ key: 'eventImageIds', match: { value: imageId } }, { key: 'eventImageId', match: { value: imageId } }] },
+      });
+      for (const point of response.data.result.points) {
+        const payload = point.payload;
+        if (!payload) continue;
+        const ids = [...new Set([...(payload.eventImageIds || []), payload.eventImageId].filter(Boolean))]
+          .filter(id => id !== imageId);
+        if (!ids.length) {
+          await this.client.post(base + '/delete?wait=true', { points: [point.id] });
+          continue;
+        }
+        const urls = [...new Set([...(payload.imageUrls || []), payload.imageUrl].filter(Boolean))]
+          .filter(url => url !== oldUrl && !(payload.eventImageId === imageId && url === payload.imageUrl));
+        await this.client.post(base + '/payload?wait=true', {
+          points: [point.id],
+          payload: { eventImageIds: ids, imageUrls: urls,
+            eventImageId: payload.eventImageId !== imageId && payload.eventImageId ? payload.eventImageId : ids[0],
+            imageUrl: payload.eventImageId !== imageId && payload.imageUrl !== oldUrl ? payload.imageUrl : (urls[0] || '') },
+        });
+      }
+      offset = response.data.result.next_page_offset ?? undefined;
+    } while (offset !== undefined);
+  }
+
   async search(
     vector: number[],
     eventId?: string,

@@ -17,6 +17,7 @@ class AlbumMediaTile extends StatelessWidget {
     required this.onSelect,
     required this.onOpen,
     this.preview,
+    this.onEdit,
   });
 
   final EventImageModel image;
@@ -24,6 +25,7 @@ class AlbumMediaTile extends StatelessWidget {
   final bool selected;
   final VoidCallback onSelect;
   final VoidCallback onOpen;
+  final VoidCallback? onEdit;
 
   /// Optional alternate preview, useful for offline media and tests.
   final Widget? preview;
@@ -114,7 +116,7 @@ class AlbumMediaTile extends StatelessWidget {
                         ),
                       ),
                       Positioned(
-                        left: 7,
+                        left: onEdit != null && !_isVideo ? 44 : 7,
                         bottom: 7,
                         child: Tooltip(
                           message: image.isPublished
@@ -154,6 +156,27 @@ class AlbumMediaTile extends StatelessWidget {
             ],
           ),
         ),
+        if (!_isVideo && onEdit != null)
+          Positioned(
+            left: 5,
+            bottom: 30,
+            child: Material(
+              color: Colors.black.withValues(alpha: .72),
+              borderRadius: BorderRadius.circular(8),
+              child: IconButton(
+                key: ValueKey('edit-photo-${image.id}'),
+                tooltip: 'Edit photo',
+                onPressed: onEdit,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                icon: const Icon(
+                  Icons.edit_outlined,
+                  color: Colors.white,
+                  size: 18,
+                ),
+              ),
+            ),
+          ),
         if (!_isVideo)
           Positioned(
             right: 5,
@@ -187,11 +210,13 @@ class AlbumPhotoViewerPage extends StatelessWidget {
     required this.imageUrl,
     this.originalUrl,
     required this.label,
+    this.onEdit,
   });
 
   final String imageUrl;
   final String? originalUrl;
   final String label;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -202,6 +227,14 @@ class AlbumPhotoViewerPage extends StatelessWidget {
         foregroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
         centerTitle: true,
+        actions: [
+          if (onEdit != null)
+            IconButton(
+              tooltip: 'Edit photo',
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+        ],
         leading: IconButton(
           tooltip: 'Close photo',
           onPressed: () => Navigator.of(context).pop(),

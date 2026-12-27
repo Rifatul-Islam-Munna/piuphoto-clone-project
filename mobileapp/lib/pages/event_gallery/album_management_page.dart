@@ -16,6 +16,7 @@ import 'package:mobileapp/models/event_image_model.dart';
 import 'package:mobileapp/models/event_invitation_model.dart';
 import 'package:mobileapp/pages/event_gallery/album_analytics_page.dart';
 import 'package:mobileapp/pages/event_gallery/album_media_tile.dart';
+import 'package:mobileapp/pages/event_gallery/photo_editor_page.dart';
 import 'package:mobileapp/pages/event_gallery/album_settings_page.dart';
 import 'package:mobileapp/pages/event_gallery/workflow_management_page.dart';
 import 'package:mobileapp/pages/upload/event_live_preview_page.dart';
@@ -316,6 +317,14 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
     return 'event-image-${image.id}.jpg';
   }
 
+  Future<void> _editPhoto(EventImageModel image) async {
+    if (image.mediaType.toLowerCase() == 'video') return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => PhotoEditorPage(image: image)),
+    );
+    if (saved == true && mounted) await _load();
+  }
+
   void _openPhotoViewer(EventImageModel image, String label) {
     if (image.mediaType.toLowerCase() == 'video') return;
     Navigator.of(context).push<void>(
@@ -324,6 +333,10 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
           imageUrl: image.fullViewUrl,
           originalUrl: image.imageUrl,
           label: label,
+          onEdit: () {
+            Navigator.of(context).pop();
+            _editPhoto(image);
+          },
         ),
       ),
     );
@@ -1590,6 +1603,7 @@ class _AlbumManagementPageState extends State<AlbumManagementPage> {
               selected: _selectedIds.contains(image.id),
               onSelect: () => _toggleSelection(image),
               onOpen: () => _openPhotoViewer(image, label),
+              onEdit: isVideo ? null : () => _editPhoto(image),
             );
           },
         );

@@ -11,6 +11,19 @@ export class EventImage {
   @Prop({ required: true, trim: true })
   imageUrl: string;
 
+  @Prop({ default: false })
+  isManuallyEdited?: boolean;
+
+  // Never serve a previous version's face matches while an edited photo is being reindexed.
+  @Prop({ default: false })
+  faceIndexPending?: boolean;
+
+  @Prop({ trim: true })
+  editorOperationId?: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'EventImage' })
+  editedFromId?: Types.ObjectId;
+
   // Persistent, leased Imagor queue. Original imageUrl is never overwritten.
   @Prop({ type: String, enum: ['pending', 'processing', 'ready', 'failed', 'unsupported'] })
   imagorStatus?: string;

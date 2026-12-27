@@ -398,6 +398,7 @@ void main() {
     expect(find.text('Phone Gallery'), findsNothing);
     expect(find.text('Card Reader / Files'), findsNothing);
 
+    await tester.ensureVisible(find.text('More upload methods'));
     await tester.tap(find.text('More upload methods'));
     await tester.pumpAndSettle();
     expect(find.text('Phone Gallery'), findsOneWidget);

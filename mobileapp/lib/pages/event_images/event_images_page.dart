@@ -7,6 +7,7 @@ import 'package:mobileapp/core/router/app_router.dart';
 import 'package:mobileapp/core/storage/active_event_storage.dart';
 import 'package:mobileapp/core/theme/app_theme.dart';
 import 'package:mobileapp/models/event_image_model.dart';
+import 'package:mobileapp/pages/event_gallery/photo_editor_page.dart';
 import 'package:mobileapp/models/event_invitation_model.dart';
 import 'package:mobileapp/utilities/app_toast.dart';
 import 'package:mobileapp/widgets/app_ui.dart';
@@ -149,6 +150,14 @@ class _EventImagesPageState extends State<EventImagesPage> {
     }
   }
 
+  Future<void> _editPhoto(EventSummary event, EventImageModel image) async {
+    if (image.mediaType.toLowerCase() == 'video') return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => PhotoEditorPage(image: image)),
+    );
+    if (saved == true && mounted) await _refresh(event);
+  }
+
   void _openImageActions(EventSummary event, EventImageModel image) {
     showModalBottomSheet(
       context: context,
@@ -182,6 +191,21 @@ class _EventImagesPageState extends State<EventImagesPage> {
                 );
               },
             ),
+            if (image.mediaType != 'video')
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit photo'),
+                onTap: () async {
+                  Navigator.pop(context);
+                  if (!mounted) return;
+                  final saved = await Navigator.of(this.context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (_) => PhotoEditorPage(image: image),
+                    ),
+                  );
+                  if (saved == true && mounted) await _refresh(event);
+                },
+              ),
             if (image.mediaType != 'video')
               ListTile(
                 leading: const Icon(Icons.auto_fix_high),
@@ -385,6 +409,36 @@ class _EventImagesPageState extends State<EventImagesPage> {
                                                       ),
                                                     ),
                                                   ),
+                                            if (image.mediaType.toLowerCase() !=
+                                                'video')
+                                              Positioned(
+                                                top: 6,
+                                                left: 6,
+                                                child: Material(
+                                                  color: Colors.black
+                                                      .withValues(alpha: .72),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  child: IconButton(
+                                                    tooltip: 'Edit photo',
+                                                    constraints:
+                                                        const BoxConstraints.tightFor(
+                                                          width: 34,
+                                                          height: 34,
+                                                        ),
+                                                    padding: EdgeInsets.zero,
+                                                    icon: const Icon(
+                                                      Icons.edit_outlined,
+                                                      size: 18,
+                                                      color: Colors.white,
+                                                    ),
+                                                    onPressed: () => _editPhoto(
+                                                      activeEvent,
+                                                      image,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
                                             Positioned(
                                               top: 8,
                                               right: 8,

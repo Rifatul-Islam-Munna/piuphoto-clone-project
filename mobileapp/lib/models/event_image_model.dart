@@ -6,6 +6,7 @@ class EventImageModel {
     this.viewUrl,
     this.deliverySource,
     this.isEnhanced = false,
+    this.isManuallyEdited = false,
     this.enhancementStatus,
     this.enhancementMessage,
     this.isPublished = true,
@@ -31,6 +32,7 @@ class EventImageModel {
       previewUrl?.isNotEmpty == true ? previewUrl! : imageUrl;
   String get fullViewUrl => viewUrl?.isNotEmpty == true ? viewUrl! : displayUrl;
   final bool isEnhanced;
+  final bool isManuallyEdited;
   final String? enhancementStatus;
   final String? enhancementMessage;
   bool get enhancementInProgress =>
@@ -40,6 +42,7 @@ class EventImageModel {
     if (enhancementInProgress) return 'AI processing';
     if (enhancementStatus == 'failed') return 'AI failed';
     if (enhancementStatus == 'skipped') return 'AI skipped';
+    if (isManuallyEdited) return 'Edited';
     return 'Original';
   }
 
@@ -61,6 +64,7 @@ class EventImageModel {
       viewUrl: json['viewUrl']?.toString(),
       deliverySource: json['deliverySource']?.toString(),
       isEnhanced: json['isEnhanced'] == true,
+      isManuallyEdited: json['isManuallyEdited'] == true,
       enhancementStatus: json['enhancementStatus']?.toString(),
       enhancementMessage: json['enhancementMessage']?.toString(),
       isPublished: json['isPublished'] != false,

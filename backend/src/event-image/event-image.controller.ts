@@ -12,13 +12,16 @@ import {
   Res,
   Sse,
   UploadedFile,
+  UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { ApiConsumes } from '@nestjs/swagger';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FileFieldsInterceptor } from '@nestjs/platform-express';
+import { storageRequestOrigin } from '../lib/storage-request-origin';
+import { EDITOR_MAX_BYTES } from './editor-storage';
 import { memoryStorage } from 'multer';
 import { EventImageService } from './event-image.service';
 import {
@@ -163,6 +166,43 @@ export class EventImageController {
     @Query('accessToken') accessToken?: string,
   ) {
     return this.eventImageService.streamPublic(eventId, albumId, accessToken);
+  }
+
+  @Get('editor/capabilities')
+  @UseGuards(AuthGuard)
+  editorCapabilities(@Query('id') id: string, @Req() req: ExpressRequest) {
+    return this.eventImageService.editorCapabilities(id, req.user?.id, req.user?.role);
+  }
+
+  @Post('editor/save')
+  @UseGuards(AuthGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 100, ttl: 3600000 } })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('image', {
+    storage: memoryStorage(), limits: { fileSize: EDITOR_MAX_BYTES, files: 1, fields: 4, fieldSize: 8192 },
+  }))
+  saveEditorPhoto(@Query('id') id: string, @Query('mode') mode: string,
+    @Body('expectedUrl') expectedUrl: string, @Body('operationId') operationId: string,
+    @UploadedFile() file: Express.Multer.File, @Req() req: ExpressRequest) {
+    return this.eventImageService.saveEditorPhoto(id, mode, expectedUrl, operationId,
+      file, req.user?.id, req.user?.role, storageRequestOrigin(req));
+  }
+
+  @Post('editor/ai')
+  @UseGuards(AuthGuard, ThrottlerGuard)
+  @Throttle({ default: { limit: 20, ttl: 3600000 } })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileFieldsInterceptor([{ name: 'image', maxCount: 1 }, { name: 'reference', maxCount: 1 }], {
+    storage: memoryStorage(), limits: { fileSize: EDITOR_MAX_BYTES, files: 2, fields: 3, fieldSize: 2048 },
+  }))
+  async runEditorAi(@Query('id') id: string, @Body('tool') tool: string, @Body('strength') strength: string,
+    @UploadedFiles() files: { image?: Express.Multer.File[]; reference?: Express.Multer.File[] },
+    @Req() req: ExpressRequest, @Res() res: Response) {
+    const output = await this.eventImageService.runEditorAi(id, tool, Number(strength), files?.image?.[0],
+      files?.reference?.[0], req.user?.id, req.user?.role, storageRequestOrigin(req));
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(output);
   }
 
   @Get('get-one')

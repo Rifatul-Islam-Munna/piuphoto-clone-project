@@ -164,6 +164,14 @@ export class TransferStatusService {
     });
   }
 
+  async markEditedPhoto(eventId: string, eventImageId: string, imageUrl: string) {
+    const data = await this.model.findOneAndUpdate({
+      eventId: this.toObjectId(eventId), eventImageId: this.toObjectId(eventImageId),
+    }, { $set: { imageUrl } }, { new: true }).lean();
+    if (data) this.subject(eventId).next({ type: 'transfer.updated', data });
+    return data;
+  }
+
   async markPublication(
     eventId: string,
     eventImageId: string,

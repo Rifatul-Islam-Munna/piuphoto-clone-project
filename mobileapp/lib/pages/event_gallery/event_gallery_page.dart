@@ -10,6 +10,7 @@ import 'package:mobileapp/core/theme/app_theme.dart';
 import 'package:mobileapp/core/utils/image_loader.dart';
 import 'package:mobileapp/models/album_model.dart';
 import 'package:mobileapp/models/event_image_model.dart';
+import 'package:mobileapp/pages/event_gallery/photo_editor_page.dart';
 import 'package:mobileapp/utilities/app_toast.dart';
 import 'package:mobileapp/widgets/app_ui.dart';
 
@@ -204,6 +205,17 @@ class _EventGalleryPageState extends State<EventGalleryPage> {
       if (mounted) {
         setState(() => _loading = false);
       }
+    }
+  }
+
+  Future<void> _editPhoto(EventImageModel image) async {
+    if (widget.publicAccess || image.mediaType.toLowerCase() == 'video') return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => PhotoEditorPage(image: image)),
+    );
+    if (saved == true && mounted) {
+      _selectedIds.remove(image.id);
+      await _load();
     }
   }
 
@@ -883,6 +895,25 @@ class _EventGalleryPageState extends State<EventGalleryPage> {
                             border: Border.all(
                               color: AppColors.primary,
                               width: 2,
+                            ),
+                          ),
+                        ),
+                      if (!widget.publicAccess &&
+                          image.mediaType.toLowerCase() != 'video')
+                        Positioned(
+                          left: 7,
+                          bottom: 7,
+                          child: Material(
+                            color: Colors.black.withValues(alpha: .72),
+                            borderRadius: BorderRadius.circular(9),
+                            child: IconButton(
+                              tooltip: 'Edit photo',
+                              onPressed: () => _editPhoto(image),
+                              icon: const Icon(
+                                Icons.edit_outlined,
+                                color: Colors.white,
+                                size: 20,
+                              ),
                             ),
                           ),
                         ),

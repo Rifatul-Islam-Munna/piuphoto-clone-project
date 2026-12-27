@@ -8,7 +8,7 @@ class AiRetouchBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final original = label == 'Original';
+    final original = label == 'Original' || label == 'Edited';
     final pending = label == 'AI processing';
     final failed = label == 'AI failed';
     final skipped = label == 'AI skipped';

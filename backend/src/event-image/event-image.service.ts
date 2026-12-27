@@ -48,7 +48,10 @@ import { GuestGalleryService } from '../guest-gallery/guest-gallery.service';
 import { MediaAiService } from './media-ai.service';
 import { deliveryRows, withDelivery } from './image-delivery';
 import { ImagorCacheService } from './imagor-cache.service';
-import { EnhancementOutputService } from './enhancement-output.service';
+import { EnhancementOutputService, isFalOutputUrl } from './enhancement-output.service';
+import { MinioService } from '../lib/minio.service';
+import { editorAiPrompt } from './editor-ai-tools';
+import { EDITOR_MAX_BYTES, storeEditorJpeg, validateEditorJpeg } from './editor-storage';
 import { publicationForUpload, resolveAiSettings } from '../album/ai-settings';
 import type { AiSettings } from '../album/ai-settings';
 import { buildEnhancementPrompt, resolvePhotoFinishingOptions } from './enhancement-prompts';
@@ -65,7 +68,8 @@ export class EventImageService {
     Subject<Record<string, unknown>>
   >();
   private activeFaceJobs = 0;
-  private readonly faceJobQueue: EventImageDocument[] = [];
+  private readonly faceJobQueue: { image: EventImageDocument; replacedUrl?: string }[] = [];
+  private readonly activeFaceEvents = new Set<string>();
   private falJwksCache: {
     keys: Array<{ x?: string }>;
     fetchedAt: number;
@@ -98,6 +102,7 @@ export class EventImageService {
     private readonly workflowWebhooks: WorkflowWebhookPublisherService,
     private readonly enhancementOutput: EnhancementOutputService,
     @Optional() private readonly imagorCache?: ImagorCacheService,
+    @Optional() private readonly editorStorage?: MinioService,
   ) {}
 
   private gallerySubject(eventId: string) {
@@ -477,6 +482,7 @@ export class EventImageService {
 
     return {
       credits: user?.credits || 0,
+      hasEditorAi: Array.isArray(plan?.features) && plan.features.some((feature) => ['photo.editor.ai', 'photo.aiRetouch', 'custom.enhancer'].includes(feature)),
       monthlyPhotoLimit: this.extractPermissionLimit(
         permissions,
         'photos.monthly',
@@ -833,8 +839,8 @@ export class EventImageService {
     }
   }
 
-  private queueFaceIndex(eventImage: EventImageDocument) {
-    this.faceJobQueue.push(eventImage);
+  private queueFaceIndex(eventImage: EventImageDocument, replacedUrl?: string) {
+    this.faceJobQueue.push({ image: eventImage, replacedUrl });
     this.drainFaceJobQueue();
   }
 
@@ -850,22 +856,30 @@ export class EventImageService {
       this.activeFaceJobs < this.faceIndexConcurrency() &&
       this.faceJobQueue.length
     ) {
-      const eventImage = this.faceJobQueue.shift();
-      if (!eventImage) return;
-
+      // Grouped Qdrant payloads share photo IDs within an event, so updates for
+      // that event must be serialized to avoid lost references.
+      const next = this.faceJobQueue.findIndex(job => !this.activeFaceEvents.has(String(job.image.eventId)));
+      if (next === -1) return;
+      const [{ image: eventImage, replacedUrl }] = this.faceJobQueue.splice(next, 1);
+      const eventId = String(eventImage.eventId);
+      this.activeFaceEvents.add(eventId);
       this.activeFaceJobs += 1;
-      void this.indexEventImageFaces(eventImage)
+      void this.indexEventImageFaces(eventImage, replacedUrl)
         .catch((error) => {
           this.logger.error('face-index-failed', error);
         })
         .finally(() => {
           this.activeFaceJobs -= 1;
+          this.activeFaceEvents.delete(eventId);
           this.drainFaceJobQueue();
         });
     }
   }
 
-  private async indexEventImageFaces(eventImage: EventImageDocument) {
+  private async indexEventImageFaces(eventImage: EventImageDocument, replacedUrl?: string) {
+    if (replacedUrl) {
+      await this.qdrantFaceService.removeImageReference(String(eventImage.eventId), String(eventImage._id), replacedUrl);
+    }
     const vectors = await this.faceVectorService.vectorsFromUrl(
       eventImage.imageUrl,
     );
@@ -878,6 +892,12 @@ export class EventImageService {
       albumId: eventImage.albumId ? String(eventImage.albumId) : undefined,
     });
 
+    if (replacedUrl) {
+      const current = await this.eventImageModel.updateOne({
+        _id: eventImage._id, imageUrl: eventImage.imageUrl,
+      }, { $set: { faceIndexPending: false } });
+      if (!current.matchedCount) return; // a more recent edit is queued
+    }
     if (vectors.length) {
       await this.guestGalleryService.onPhotoIndexed(eventImage);
     }
@@ -1184,6 +1204,7 @@ export class EventImageService {
     const data = await this.eventImageModel
       .find({
         _id: { $in: ids.map((id) => this.toObjectId(id)) },
+        faceIndexPending: { $ne: true },
         ...(query.eventId ? { eventId: this.toObjectId(query.eventId) } : {}),
         ...(query.albumId ? { albumId: this.toObjectId(query.albumId) } : {}),
         ...(publicAccess ? { isPublished: { $ne: false }, ...(query.eventId ? await this.galleryAccessService.publishedVersionFilter(query.eventId, query.albumId) : {}) } : {}),
@@ -1337,6 +1358,172 @@ export class EventImageService {
       data as Array<Record<string, any>>,
     );
     return { ...protectedRows, data: await deliveryRows(this.eventImageModel, protectedRows.data, albumId), totalItems: protectedRows.data.length };
+  }
+
+  private async editorSource(id: string, userId?: string, role?: string) {
+    if (!Types.ObjectId.isValid(id)) throw new HttpException('Invalid photo ID', 400);
+    const source = await this.eventImageModel.findById(id);
+    if (!source) throw new HttpException('Photo not found', 404);
+    if (this.inferMediaType(source.imageUrl, source.mediaType) === 'video') {
+      throw new HttpException('Only photos can be edited', 400);
+    }
+    const eventId = String(source.eventId);
+    const albumId = source.albumId ? String(source.albumId) : undefined;
+    const event = await this.assertCanUseEvent(eventId, userId, role);
+    await this.eventMemberService.assertCanUpload(eventId, userId, role, albumId);
+    if (albumId) await this.assertAlbumBelongsToEvent(albumId, eventId);
+    return { source, event, eventId, albumId };
+  }
+
+  async editorCapabilities(id: string, userId?: string, role?: string) {
+    const { source, event } = await this.editorSource(id, userId, role);
+    const plan = await this.getOwnerPlanMeta(String(event.userId));
+    return { canEdit: true, aiIncluded: plan.hasEditorAi, aiCredits: plan.credits,
+      cloudAvailable: Boolean(this.editorStorage && (this.configService.get<string>('FAL_KEY') || this.configService.get<string>('FAL_API_KEY'))),
+      aiCost: 3, canReplace: !['pending', 'processing'].includes(source.enhancementStatus || '') };
+  }
+
+  async saveEditorPhoto(id: string, mode: string, expectedUrl: string, operationId: string,
+    file: Express.Multer.File, userId?: string, role?: string, origin?: string) {
+    if (!['copy', 'replace'].includes(mode) || typeof expectedUrl !== 'string' ||
+        typeof operationId !== 'string' || !/^[a-zA-Z0-9_-]{10,120}$/.test(operationId)) {
+      throw new HttpException('Invalid photo edit request', 400);
+    }
+    const { source, event, eventId, albumId } = await this.editorSource(id, userId, role);
+    const operation = 'manual-edit:' + id + ':' + operationId;
+    if (mode === 'replace' && source.editorOperationId === operation) {
+      return { data: withDelivery(source, true, event.branding), idempotent: true };
+    }
+    if (mode === 'copy') {
+      const previous = await this.eventImageModel.findOne({ eventId: source.eventId, clientTransferId: operation });
+      if (previous) return { data: withDelivery(previous, true, event.branding), idempotent: true };
+      await this.assertEventUploadLimit(eventId, String(event.userId));
+    }
+    if (source.imageUrl !== expectedUrl) throw new HttpException('Photo changed; reopen it to edit the current version', 409);
+    if (mode === 'replace' && ['pending', 'processing'].includes(source.enhancementStatus || '')) {
+      throw new HttpException('Wait until the current AI enhancement finishes before replacing this photo', 409);
+    }
+    const storage = this.editorStorage;
+    if (!storage) throw new HttpException('Photo editor storage unavailable', 503);
+    const bytes = await validateEditorJpeg(file);
+    const stored = await storeEditorJpeg(storage, bytes, eventId, origin);
+    let saved: EventImageDocument | null;
+    try {
+      if (albumId) await this.assertAlbumBelongsToEvent(albumId, eventId);
+      if (mode === 'copy') {
+        const policy = await this.resolvePublishPolicy(event, albumId);
+        const ai = await this.resolveEnhancementSettings(event, albumId);
+        const publish = publicationForUpload(policy, event.requireReview, ai, false).original;
+        saved = await this.eventImageModel.create({
+          eventId: source.eventId, albumId: source.albumId, userTakenBy: this.toObjectId(String(userId)),
+          imageUrl: stored.url, mediaType: 'photo', isEnhanced: false,
+          isManuallyEdited: true, editedFromId: source._id, clientTransferId: operation,
+          isPublished: source.isPublished !== false && publish, isForSale: source.isForSale,
+        });
+      } else {
+        saved = await this.eventImageModel.findOneAndUpdate({
+          _id: source._id, imageUrl: expectedUrl,
+          enhancementStatus: { $nin: ['pending', 'processing'] },
+        }, {
+          $set: {
+            imageUrl: stored.url, isManuallyEdited: true, editorOperationId: operation, faceIndexPending: true,
+            imagorStatus: 'pending', imagorAttempts: 0,
+            aiRecommended: false, aiReviewStatus: 'pending', aiReviewReasons: [],
+            aiTags: [], recognizedNumbers: [], outfitTags: [],
+          },
+          $unset: {
+            imagorSource: 1, imagorSignature: 1, imagorConfig: 1, imagorLease: 1,
+            imagorNextAt: 1, imagorLastError: 1, imagorSmallUrl: 1, imagorViewUrl: 1,
+            imagorTransformUrls: 1, imagorRecoverySource: 1, imagorRecoveryFailedSource: 1,
+            aiQualityScore: 1, aiBlurScore: 1, aiDescription: 1, perceptualHash: 1,
+            duplicateOfId: 1,
+          },
+        }, { new: true });
+        if (!saved) throw new HttpException('Photo changed while saving. Please reopen it.', 409);
+      }
+    } catch (error) {
+      // A network/database timeout can occur after a commit. Never delete a
+      // newly referenced object until a read confirms it was not committed.
+      const previous = mode === 'copy'
+        ? await this.eventImageModel.findOne({ eventId: source.eventId, clientTransferId: operation })
+        : await this.eventImageModel.findById(id);
+      if (previous?.imageUrl === stored.url) {
+        saved = previous;
+      } else {
+        await storage.deleteService(stored.key).catch(() => undefined);
+        if (previous && (mode === 'copy' || previous.editorOperationId === operation)) {
+          return { data: withDelivery(previous, true, event.branding), idempotent: true };
+        }
+        throw error;
+      }
+    }
+    if (mode === 'replace') {
+      await this.imagorCache?.scheduleCleanup(source).catch(error => this.logger.warn('Editor cache cleanup failed', error));
+      // Transfer history should refer to the current gallery version.
+      await this.transferStatusService.markEditedPhoto(eventId, String(saved._id), saved.imageUrl)
+        .catch(error => this.logger.warn('Editor transfer history sync failed', error));
+      // Reindex from the new bytes, without starting automatic retouch again.
+      this.queueFaceIndex(saved, source.imageUrl);
+      this.mediaAiService.queueAnalysis(saved);
+    } else {
+      this.queuePhotoAutomation(saved);
+    }
+    this.emitGallery(eventId, { type: mode === 'copy' ? 'photo.created' : 'photo.updated',
+      imageId: String(saved._id), isPublished: saved.isPublished !== false });
+    void this.workflowWebhooks.publish(eventId, mode === 'copy' ? 'photo.created' : 'photo.status', {
+      imageId: String(saved._id), status: saved.isPublished !== false ? 'published' : 'hidden',
+      isPublished: saved.isPublished !== false,
+    });
+    return { message: mode === 'copy' ? 'Edited copy saved' : 'Photo replaced', data: withDelivery(saved, true, event.branding) };
+  }
+
+  async runEditorAi(id: string, tool: string, strength: number, image: Express.Multer.File,
+    reference: Express.Multer.File | undefined, userId?: string, role?: string, origin?: string) {
+    let prompt: string;
+    try { prompt = editorAiPrompt(tool, strength); }
+    catch { throw new HttpException('Invalid AI tool or intensity', 400); }
+    if (tool === 'group' && !reference) throw new HttpException('Choose a second group photo', 400);
+    if (tool !== 'group' && reference) throw new HttpException('Reference is only supported for group photos', 400);
+    const { event, eventId } = await this.editorSource(id, userId, role);
+    const ownerId = String(event.userId);
+    const plan = await this.getOwnerPlanMeta(ownerId);
+    if (!plan.hasEditorAi) throw new HttpException('AI photo editing is not included in the event owner plan', 403);
+    const key = this.configService.get<string>('FAL_KEY') || this.configService.get<string>('FAL_API_KEY');
+    const storage = this.editorStorage;
+    if (!key || !storage) throw new HttpException('Cloud Editing is unavailable', 503);
+    const bytes = await validateEditorJpeg(image);
+    const second = reference ? await validateEditorJpeg(reference) : undefined;
+    const reserved = await this.userModel.findOneAndUpdate(
+      { _id: this.toObjectId(ownerId), credits: { $gte: 3 } },
+      { $inc: { credits: -3 } }, { new: true }).select('_id').lean();
+    if (!reserved) throw new HttpException('Not enough AI credits (3 required)', 402);
+    const staged: { key: string; url: string }[] = [];
+    try {
+      staged.push(await storeEditorJpeg(storage, bytes, 'drafts/' + eventId, origin));
+      if (second) staged.push(await storeEditorJpeg(storage, second, 'drafts/' + eventId, origin));
+      const response = await axios.post<{ images?: { url?: string }[] }>(
+        'https://fal.run/fal-ai/bytedance/seedream/v4/edit',
+        { prompt, image_urls: staged.map(photo => photo.url), image_size: 'auto_4K',
+          num_images: 1, max_images: 1, enable_safety_checker: true, enhance_prompt_mode: 'standard' },
+        { headers: { Authorization: 'Key ' + key }, timeout: 120_000 });
+      const url = response.data.images?.[0]?.url;
+      if (!url || !isFalOutputUrl(url) || staged.some(photo => photo.url === url)) {
+        throw new HttpException('AI did not return a valid edited photo', 502);
+      }
+      const output = await axios.get<ArrayBuffer>(url, { responseType: 'arraybuffer',
+        timeout: 60_000, maxRedirects: 0, maxContentLength: EDITOR_MAX_BYTES });
+      const result = await sharp(Buffer.from(output.data), { limitInputPixels: 80_000_000 })
+        .rotate().jpeg({ quality: 98, mozjpeg: true }).toBuffer();
+      if (!result.length || result.length > EDITOR_MAX_BYTES) throw new HttpException('AI output is too large', 502);
+      return result;
+    } catch (error) {
+      await this.userModel.findByIdAndUpdate(ownerId, { $inc: { credits: 3 } });
+      this.logger.warn('Cloud editor failed; AI credits refunded');
+      if (error instanceof HttpException) throw error;
+      throw new HttpException('Cloud Editing failed. Your AI credits were refunded.', 502);
+    } finally {
+      await Promise.all(staged.map(photo => storage.deleteService(photo.key).catch(() => undefined)));
+    }
   }
 
   async findOne(id: string, userId?: string, role?: string) {

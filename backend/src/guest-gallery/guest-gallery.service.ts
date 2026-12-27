@@ -375,6 +375,7 @@ export class GuestGalleryService implements OnModuleInit, OnModuleDestroy {
           .find({
             _id: { $in: ids },
             eventId: this.objectId(query.eventId),
+            faceIndexPending: { $ne: true },
             isPublished: { $ne: false },
             ...(albumId ? { albumId: this.objectId(albumId) } : {}),
             ...await this.galleryAccess.publishedVersionFilter(query.eventId, albumId),
