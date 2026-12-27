@@ -14,6 +14,7 @@ import { SubscriptionPlanService } from './subscription.service';
 import {
   CreateSubscriptionPlanDto,
   CreateSubscriptionCheckoutDto,
+  CreateWebSubscriptionCheckoutDto,
   InvoiceQueryDto,
   PurchaseHistoryFilterDto,
   UpdateSubscriptionPlanDto,
@@ -53,12 +54,13 @@ export class SubscriptionPlanController {
   @Post('create-checkout-session')
   @UseGuards(AuthGuard)
   createCheckoutSession(
-    @Body() body: CreateSubscriptionCheckoutDto,
+    @Body() body: CreateWebSubscriptionCheckoutDto,
     @Req() req: ExpressRequest,
   ) {
     return this.subscriptionPlanService.createCheckoutSession(
       body.id,
       req.user?.id,
+      body,
     );
   }
 

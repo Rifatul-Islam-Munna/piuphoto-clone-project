@@ -44,6 +44,42 @@ export class SubscriptionPlanPurchase {
   @Prop({ type: String, enum: BillingUnit, required: true })
   billingUnit: BillingUnit;
 
+  @Prop({ type: String, enum: ['personal', 'business'] })
+  billingType?: 'personal' | 'business';
+
+  @Prop({ trim: true })
+  billingName?: string;
+
+  @Prop({ trim: true })
+  billingEmail?: string;
+
+  @Prop({ trim: true })
+  billingCountry?: string;
+
+  @Prop({ type: String, enum: ['registered', 'unregistered'] })
+  businessTaxStatus?: 'registered' | 'unregistered';
+
+  @Prop({ trim: true })
+  billingAddressText?: string;
+
+  @Prop({ type: [{ _id: false, type: { type: String }, maskedValue: String }], default: undefined })
+  billingTaxIds?: { type: string; maskedValue: string }[];
+
+  @Prop({ type: String, enum: ['none', 'exempt', 'reverse'] })
+  billingTaxTreatment?: 'none' | 'exempt' | 'reverse';
+
+  @Prop({ trim: true })
+  stripeCustomerId?: string;
+
+  @Prop({ trim: true })
+  stripeInvoiceId?: string;
+
+  @Prop({ min: 0 })
+  taxAmount?: number;
+
+  @Prop({ min: 0 })
+  totalAmount?: number;
+
   @Prop()
   completedAt?: Date;
 

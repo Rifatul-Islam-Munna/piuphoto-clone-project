@@ -1,6 +1,6 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SubscriptionPlan } from "@/lib/pricing-plans";
 import PricingSection from "./PricingSection";
@@ -73,5 +73,17 @@ describe("public pricing API data", () => {
     expect(await screen.findByRole("heading", { name: "Admin renamed addon" })).toBeInTheDocument();
     expect(screen.getByText("2000 credits")).toBeInTheDocument();
     expect(screen.getByText("EUR 650")).toBeInTheDocument();
+  });
+  it.each([true,false])("sends buyers through checkout or login without starting Stripe directly (authenticated=%s)", async (authenticated) => {
+    if(authenticated) localStorage.setItem("access_token","test-token");
+    else localStorage.removeItem("access_token");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    clients.push(client);
+    const Destination = () => { const location = useLocation(); return <div data-testid="destination">{location.pathname + location.search}</div>; };
+    render(<QueryClientProvider client={client}><MemoryRouter><Routes><Route path="/" element={<PricingSection />} /><Route path="/checkout/:planId" element={<Destination />} /><Route path="/login" element={<Destination />} /></Routes></MemoryRouter></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button",{name:"Buy Diamond teb"}));
+    expect(await screen.findByTestId("destination")).toHaveTextContent(authenticated ? "/checkout/plan-from-api" : "/login?next=%2Fcheckout%2Fplan-from-api");
+    expect(api.post).not.toHaveBeenCalled();
+    localStorage.removeItem("access_token");
   });
 });

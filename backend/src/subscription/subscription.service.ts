@@ -27,6 +27,7 @@ import {
 import { UserService } from '../user/user.service';
 import { User, UserDocument } from '../user/entities/user.entity';
 import { getSubscriptionPlanPrice } from './subscription-price';
+import { applyCheckoutBilling, normalizeCheckoutBilling, stripeCurrencyFactor, stripePlanAmount, stripeBillingCustomerParams, stripeBillingSnapshot, type CheckoutBilling, type StripeBillingDetails } from './checkout-billing';
 
 type StripeCheckoutSession = {
   id: string;
@@ -35,6 +36,14 @@ type StripeCheckoutSession = {
   payment_intent?: string | null;
   client_reference_id?: string | null;
   metadata?: Record<string, string | undefined>;
+  customer?: string | null;
+  invoice?: string | null;
+  amount_subtotal?: number | null;
+  amount_total?: number | null;
+  currency?: string | null;
+  total_details?: { amount_tax?: number };
+  automatic_tax?: { enabled?: boolean; status?: string | null };
+  customer_details?: StripeBillingDetails | null;
 };
 
 type StripePaymentIntent = {
@@ -180,6 +189,7 @@ export class SubscriptionPlanService {
     plan: Record<string, any>,
     userId: string,
     credit: number,
+    billing: CheckoutBilling,
   ) {
     const params = new URLSearchParams();
     const frontendBaseUrl = this.getFrontendBaseUrl();
@@ -215,8 +225,21 @@ export class SubscriptionPlanService {
       String(Math.round(getSubscriptionPlanPrice(plan as SubscriptionPlan) * 100)),
     );
     params.append('line_items[0][quantity]', '1');
+    params.set('line_items[0][price_data][unit_amount]', String(stripePlanAmount(getSubscriptionPlanPrice(plan as SubscriptionPlan), String(plan.currency || 'USD'))));
+    // Isolate each purchase's billing identity: a business tax ID must not
+    // carry over to a later personal purchase by the same user.
+    const customerParams = stripeBillingCustomerParams(billing, userId);
+    const headers = {
+      Authorization: `Bearer ${this.getStripeSecretKey()}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
 
     try {
+      const { data: customer } = await axios.post<{ id: string }>(
+        'https://api.stripe.com/v1/customers', customerParams.toString(), { headers, timeout: 30000 },
+      );
+      if (!customer.id || !customer.id.startsWith('cus_')) throw new Error('Invalid Stripe customer response');
+      applyCheckoutBilling(params, billing, customer.id, this.configService.get<string>('STRIPE_PLAN_TAX_CODE')?.trim() || undefined);
       const { data } = await axios.post<StripeCheckoutSession>(
         'https://api.stripe.com/v1/checkout/sessions',
         params.toString(),
@@ -230,7 +253,7 @@ export class SubscriptionPlanService {
 
       return data;
     } catch (error: any) {
-      this.logger.error('Stripe plan checkout session creation failed', error);
+      this.logger.error('Stripe plan checkout session creation failed: ' + String(error?.response?.data?.error?.code || error?.code || 'unknown'));
       throw new HttpException(
         error?.response?.data?.error?.message ||
           'Failed to create Stripe checkout session',
@@ -493,7 +516,7 @@ export class SubscriptionPlanService {
     return this.stripLegacyPlanFields(updatePopular);
   }
 
-  async createCheckoutSession(planId: string, userId?: string) {
+  async createCheckoutSession(planId: string, userId?: string, checkoutBilling?: CheckoutBilling) {
     if (!userId) {
       throw new HttpException('Invalid user id', 400);
     }
@@ -514,10 +537,12 @@ export class SubscriptionPlanService {
       'credit',
     );
 
+    const billing = normalizeCheckoutBilling(checkoutBilling);
     const checkoutSession = await this.createStripeCheckoutSession(
       plan,
       userId,
       credit,
+      billing,
     );
 
     if (!checkoutSession.id || !checkoutSession.url) {
@@ -530,6 +555,12 @@ export class SubscriptionPlanService {
         $set: {
           planId: (plan as any)._id,
           userId,
+          billingType: billing.billingType,
+          billingName: billing.billingName,
+          billingEmail: billing.billingEmail,
+          billingCountry: billing.billingAddress?.country,
+          businessTaxStatus: billing.businessTaxStatus,
+          stripeCustomerId: checkoutSession.customer || undefined,
           price: getSubscriptionPlanPrice(plan),
           currency: plan.currency || 'USD',
           billingUnit: plan.billingUnit || BillingUnit.PER_MONTH,
@@ -641,7 +672,36 @@ export class SubscriptionPlanService {
       throw new HttpException('Stripe session does not belong to this user', 403);
     }
 
-    if (stripeSession.payment_status !== 'paid') {
+    if (stripeSession.payment_status !== 'paid' && stripeSession.payment_status !== 'no_payment_required') {
+      throw new HttpException('Payment not completed yet', 400);
+    }
+    const expectedCurrency = String(purchase.currency || 'USD').toLowerCase();
+    const factor = stripeCurrencyFactor(expectedCurrency);
+    let verifiedBilling: Record<string, unknown> = {};
+    if (purchase.billingType) {
+      const subtotal = stripeSession.amount_subtotal;
+      const total = stripeSession.amount_total;
+      const tax = stripeSession.total_details?.amount_tax;
+      if (stripeSession.metadata?.planId !== String(purchase.planId) ||
+          stripeSession.metadata?.billingType !== purchase.billingType ||
+          stripeSession.currency !== expectedCurrency ||
+          stripeSession.automatic_tax?.status !== 'complete' ||
+          typeof subtotal !== 'number' || subtotal !== stripePlanAmount(purchase.price, expectedCurrency) ||
+          typeof tax !== 'number' || !Number.isSafeInteger(tax) || tax < 0 ||
+          typeof total !== 'number' || total !== subtotal + tax) {
+        throw new HttpException('Stripe payment details could not be verified', 400);
+      }
+      verifiedBilling = {
+        taxAmount: tax / factor,
+        totalAmount: total / factor,
+        billingName: stripeSession.customer_details?.business_name || stripeSession.customer_details?.name || purchase.billingName,
+        billingEmail: stripeSession.customer_details?.email || purchase.billingEmail,
+        billingCountry: stripeSession.customer_details?.address?.country || purchase.billingCountry,
+        ...stripeBillingSnapshot(stripeSession.customer_details),
+        stripeCustomerId: stripeSession.customer || purchase.stripeCustomerId,
+        stripeInvoiceId: stripeSession.invoice || undefined,
+      };
+    } else if (stripeSession.payment_status !== 'paid') {
       throw new HttpException('Payment not completed yet', 400);
     }
 
@@ -678,6 +738,7 @@ export class SubscriptionPlanService {
           status: SubscriptionPlanPurchaseStatus.COMPLETED,
           completedAt: new Date(),
           stripePaymentIntentId: stripeSession.payment_intent || undefined,
+          ...verifiedBilling,
         },
       });
     }
@@ -688,6 +749,7 @@ export class SubscriptionPlanService {
         sessionId,
         creditsAdded,
         totalCredits,
+        ...verifiedBilling,
         plan: plan
           ? {
               _id: String(plan._id),
@@ -800,6 +862,10 @@ export class SubscriptionPlanService {
       _id: String(purchase._id),
       type: 'plan',
       status: purchase.status,
+      billingType: purchase.billingType || null,
+      billingName: purchase.billingName || null,
+      taxAmount: purchase.taxAmount ?? null,
+      totalAmount: purchase.totalAmount ?? null,
       stripeSessionId: purchase.stripeSessionId,
       stripePaymentIntentId: purchase.stripePaymentIntentId || null,
       price: purchase.price,
@@ -892,6 +958,17 @@ export class SubscriptionPlanService {
         type: 'plan',
         invoiceNumber: `PLAN-${String(purchase._id).slice(-8).toUpperCase()}`,
         status: purchase.status,
+        billingType: purchase.billingType || null,
+        billingName: purchase.billingName || null,
+        billingEmail: purchase.billingEmail || null,
+        billingCountry: purchase.billingCountry || null,
+        billingAddressText: purchase.billingAddressText || null,
+        businessTaxStatus: purchase.businessTaxStatus || null,
+        billingTaxIds: purchase.billingTaxIds || [],
+        billingTaxTreatment: purchase.billingTaxTreatment || null,
+        stripeInvoiceId: purchase.stripeInvoiceId || null,
+        taxAmount: purchase.taxAmount ?? null,
+        totalAmount: purchase.totalAmount ?? null,
         stripeSessionId: purchase.stripeSessionId,
         stripePaymentIntentId: purchase.stripePaymentIntentId || null,
         createdAt: purchase.createdAt,

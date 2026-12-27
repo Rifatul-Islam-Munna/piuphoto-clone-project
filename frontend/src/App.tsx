@@ -34,6 +34,7 @@ import PhotographerSessions from "./pages/photographer/PhotographerSessions";
 import PhotographerPlans from "./pages/photographer/PhotographerPlans";
 import JoinEvent from "./pages/photographer/JoinEvent";
 import Pricing from "./pages/Pricing";
+import PlanCheckout from "./pages/PlanCheckout";
 import MarketingPage from "./pages/MarketingPage";
 import AdminMarketingPages from "./pages/admin/AdminMarketingPages";
 import EventLiveGallery from "./pages/public/EventLiveGallery";
@@ -167,6 +168,7 @@ const App = () => (
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/pricing" element={<Pricing />} />
+            <Route path="/checkout/:planId" element={<PlanCheckout />} />
             <Route path="/features" element={<MarketingPage pageKey="features" />} />
             <Route path="/solutions" element={<MarketingPage pageKey="solutions" />} />
             <Route path="/ai-magic" element={<MarketingPage pageKey="aiMagic" />} />

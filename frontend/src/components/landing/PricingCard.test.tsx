@@ -48,9 +48,9 @@ describe("API plan cards", () => {
     expect(getPlanBillingPeriod("UNKNOWN")).toBe("");
   });
 
-  it("uses only configured features and limits without inventing recurring credits", () => {
+  it("includes the editor for gallery plans without inventing recurring credits", () => {
     expect(getPlanFeatures(plan)).toEqual({
-      features: ["Photo Gallery", "Brand Card"],
+      features: ["Photo Gallery", "Brand Card", "Mobile Photo Editor (filters, color, crop & creative tools)"],
       limits: [
         { key: "credit", label: "Plan Credits", value: "400" },
         { key: "photos.monthly", label: "Monthly Photo Upload Limit", value: "600" },

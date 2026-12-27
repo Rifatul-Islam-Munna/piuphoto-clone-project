@@ -54,6 +54,10 @@ type PurchaseHistoryRow = {
   status: string;
   stripeSessionId: string;
   stripePaymentIntentId?: string | null;
+  billingType?: "personal" | "business" | null;
+  billingName?: string | null;
+  taxAmount?: number | null;
+  totalAmount?: number | null;
   price: number;
   currency: string;
   credit: number;
@@ -79,6 +83,17 @@ type InvoiceResponse = {
   status: string;
   stripeSessionId: string;
   stripePaymentIntentId?: string | null;
+  billingType?: "personal" | "business" | null;
+  billingName?: string | null;
+  billingEmail?: string | null;
+  billingCountry?: string | null;
+  billingAddressText?: string | null;
+  businessTaxStatus?: "registered" | "unregistered" | null;
+  billingTaxIds?: { type: string; maskedValue: string }[];
+  billingTaxTreatment?: "none" | "exempt" | "reverse" | null;
+  stripeInvoiceId?: string | null;
+  taxAmount?: number | null;
+  totalAmount?: number | null;
   createdAt: string;
   completedAt?: string | null;
   price: number;
@@ -195,7 +210,8 @@ export default function Billing() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          {row.currency} {row.price}
+                          {row.currency} {row.totalAmount ?? row.price}
+                          {row.taxAmount != null && <div className="text-xs text-muted-foreground">Tax: {row.currency} {row.taxAmount.toFixed(2)}</div>}
                         </TableCell>
                         <TableCell>{row.credit}</TableCell>
                         <TableCell>
@@ -287,6 +303,8 @@ export default function Billing() {
                       <p>
                         Amount: {invoiceQuery.data.currency} {invoiceQuery.data.price}
                       </p>
+                      {invoiceQuery.data.taxAmount != null && <p>VAT / GST / tax: {invoiceQuery.data.currency} {invoiceQuery.data.taxAmount.toFixed(2)}</p>}
+                      {invoiceQuery.data.totalAmount != null && <p className="font-semibold">Total paid: {invoiceQuery.data.currency} {invoiceQuery.data.totalAmount.toFixed(2)}</p>}
                       <p>Credits: {invoiceQuery.data.credit}</p>
                     </CardContent>
                   </Card>
@@ -304,6 +322,23 @@ export default function Billing() {
                   </Card>
                 </div>
 
+                {invoiceQuery.data.billingType && <Card>
+                  <CardHeader><CardTitle className="text-base">Billing details</CardTitle></CardHeader>
+                  <CardContent className="space-y-2 text-sm">
+                    <p>Purchase as: <span className="capitalize">{invoiceQuery.data.billingType}</span></p>
+                    <p>Billing name: {invoiceQuery.data.billingName || "-"}</p>
+                    <p>Billing email: {invoiceQuery.data.billingEmail || "-"}</p>
+                    <p>Country: {invoiceQuery.data.billingCountry || "-"}</p>
+                    {invoiceQuery.data.billingAddressText && <p>Billing address: {invoiceQuery.data.billingAddressText}</p>}
+                    {invoiceQuery.data.billingType === "business" && <>
+                      <p>Declared business tax ID status: {invoiceQuery.data.businessTaxStatus === "registered" ? "Has tax ID" : invoiceQuery.data.businessTaxStatus === "unregistered" ? "No tax ID" : "Not recorded"}</p>
+                      {invoiceQuery.data.billingTaxIds?.map((taxId, i) => <p key={taxId.type + "-" + i}>Tax ID ({taxId.type.toUpperCase().replace(/_/g, " ")}): {taxId.maskedValue}</p>)}
+                      {invoiceQuery.data.billingTaxIds?.length ? <p className="text-xs text-muted-foreground">Full tax ID and verification status are available in Stripe.</p> : null}
+                      {invoiceQuery.data.billingTaxTreatment && <p>Stripe customer tax treatment: {invoiceQuery.data.billingTaxTreatment === "reverse" ? "Reverse charge" : invoiceQuery.data.billingTaxTreatment === "exempt" ? "Exempt" : "Standard"}</p>}
+                    </>}
+                    {invoiceQuery.data.stripeInvoiceId && <p>Stripe invoice: <a className="text-primary underline break-all" href={`https://dashboard.stripe.com/invoices/${encodeURIComponent(invoiceQuery.data.stripeInvoiceId)}`} target="_blank" rel="noreferrer">{invoiceQuery.data.stripeInvoiceId}</a></p>}
+                  </CardContent>
+                </Card>}
                 <Card>
                   <CardHeader>
                     <CardTitle className="text-base">Stripe</CardTitle>

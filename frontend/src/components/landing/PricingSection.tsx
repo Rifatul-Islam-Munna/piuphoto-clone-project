@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import PricingCard from './PricingCard';
 import { Button } from '@/components/ui/button';
@@ -31,8 +31,9 @@ type AddonsResponse = {
 
 const PricingSection = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+  const pendingPlanId = null;
   const [isVerifying, setIsVerifying] = useState(false);
 
   const { data: plansData, isLoading, isError: plansError, refetch: refetchPlans } = useQueryWrapper<PlansResponse>(
@@ -162,38 +163,9 @@ const PricingSection = () => {
 
   const visiblePlans = plansData?.data || [];
 
-  const handleBuyNow = async (planId: string) => {
-    if (pendingPlanId) return;
-    const token = localStorage.getItem('access_token');
-
-    if (!token) {
-      toast.error('Please login to continue');
-      navigate('/login');
-      return;
-    }
-
-    setPendingPlanId(planId);
-    try {
-      const [response, error] = await PostRequestAxios<{
-        message: string;
-        data: { sessionId: string; url: string };
-      }>(
-        '/subscription-plan/create-checkout-session',
-        { id: planId },
-        { withToken: true, withCredentials: true },
-      );
-
-      if (error || !response?.data?.url) {
-        toast.error(error?.message || 'Failed to start plan checkout');
-        return;
-      }
-
-      window.location.href = response.data.url;
-    } catch {
-      toast.error('Failed to start plan checkout');
-    } finally {
-      setPendingPlanId(null);
-    }
+  const handleBuyNow = (planId: string) => {
+    const checkout = '/checkout/' + encodeURIComponent(planId) + (location.pathname.startsWith('/photographer/') ? '?from=workspace' : '');
+    navigate(localStorage.getItem('access_token') ? checkout : '/login?next=' + encodeURIComponent(checkout));
   };
 
   const handleBuyAddon = async (addonId: string) => {
@@ -234,6 +206,7 @@ const PricingSection = () => {
           </p>
         </div>
 
+        <p className="mb-5 text-center text-xs text-muted-foreground">Plan prices exclude applicable taxes. Your final total is calculated during secure checkout.</p>
         {isLoading ? (
           <div className="flex h-32 items-center justify-center">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />

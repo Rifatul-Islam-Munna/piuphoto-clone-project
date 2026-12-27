@@ -6,9 +6,17 @@ import {
   IsBoolean,
   IsArray,
   IsEnum,
+  IsIn,
+  IsNotEmpty,
+  IsEmail,
+  MaxLength,
+  Matches,
+  IsObject,
+  ValidateNested,
   Min,
 } from 'class-validator';
 import { BillingUnit } from '../entities/subscription-plan.entity';
+import { Type } from 'class-transformer';
 
 export class CreateSubscriptionPlanDto {
   @ApiProperty({ example: 'Premium Plan' })
@@ -183,6 +191,66 @@ export class CreateSubscriptionCheckoutDto {
   @ApiProperty({ example: '507f1f77bcf86cd799439011' })
   @IsString()
   id: string;
+}
+
+export class BusinessBillingAddressDto {
+  @IsString()
+  @Matches(/^[A-Z]{2}$/)
+  country: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  line1: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  line2?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  city: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  state?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  postalCode?: string;
+}
+
+export class CreateWebSubscriptionCheckoutDto extends CreateSubscriptionCheckoutDto {
+  @ApiProperty({ enum: ['personal', 'business'] })
+  @IsIn(['personal', 'business'])
+  billingType: 'personal' | 'business';
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  billingName: string;
+
+  @ApiProperty()
+  @IsEmail()
+  @MaxLength(254)
+  billingEmail: string;
+
+  @ApiPropertyOptional({ enum: ['registered', 'unregistered'] })
+  @IsOptional()
+  @IsIn(['registered', 'unregistered'])
+  businessTaxStatus?: 'registered' | 'unregistered';
+
+  @ApiPropertyOptional({ type: BusinessBillingAddressDto })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => BusinessBillingAddressDto)
+  billingAddress?: BusinessBillingAddressDto;
 }
 
 export class VerifySubscriptionCheckoutDto {
