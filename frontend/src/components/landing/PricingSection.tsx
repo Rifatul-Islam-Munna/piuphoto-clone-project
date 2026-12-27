@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import PricingCard from './PricingCard';
 import { Button } from '@/components/ui/button';
-import { groupMembershipPlans, type SubscriptionPlan } from '@/lib/pricing-plans';
+import type { SubscriptionPlan } from '@/lib/pricing-plans';
 import { useQueryWrapper } from '@/api-hooks/react-query-wrapper';
 import { GetRequestAxios, PostRequestAxios } from '@/api-hooks/api-hooks';
 import './pricing.css';
@@ -36,15 +36,15 @@ const PricingSection = () => {
   const [isVerifying, setIsVerifying] = useState(false);
 
   const { data: plansData, isLoading, isError: plansError, refetch: refetchPlans } = useQueryWrapper<PlansResponse>(
-    ['home-plans'],
+    ['subscription-plans', 'public'],
     '/subscription-plan/get-all?limit=100&isActive=true',
-    { withCredentials: true },
+    { withCredentials: true, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always' },
   );
 
   const { data: addonsData, isLoading: addonsLoading, isError: addonsError, refetch: refetchAddons } = useQueryWrapper<AddonsResponse>(
-    ['pricing-addons'],
+    ['addons', 'public'],
     '/addon/get-all?limit=100&isActive=true',
-    { withCredentials: true },
+    { withCredentials: true, staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: 'always' },
   );
 
   useEffect(() => {
@@ -160,7 +160,7 @@ const PricingSection = () => {
       });
   }, [isVerifying, searchParams, setSearchParams]);
 
-  const visiblePlans = useMemo(() => groupMembershipPlans(plansData?.data || []), [plansData]);
+  const visiblePlans = plansData?.data || [];
 
   const handleBuyNow = async (planId: string) => {
     if (pendingPlanId) return;
@@ -242,7 +242,7 @@ const PricingSection = () => {
           plansError ? <div className="rounded-xl border bg-background p-8 text-center"><p>Plans could not be loaded.</p><Button variant="outline" onClick={() => refetchPlans()} className="mt-3">Retry</Button></div> : visiblePlans.length === 0 ? <div className="rounded-xl border bg-background p-8 text-center text-muted-foreground">No active plans are published yet.</div> : <div className="membership-plans"><div className="membership-grid">
             {visiblePlans.map((plan, index) => (
               <PricingCard
-                key={plan.monthly?._id || plan.yearly?._id}
+                key={plan._id}
                 plan={plan}
                 colorIndex={index}
                 pendingPlanId={pendingPlanId}
@@ -276,9 +276,7 @@ const PricingSection = () => {
                   <div className="mb-4 flex items-start justify-between gap-4">
                     <div>
                       <h4 className="text-lg font-semibold">{addon.title}</h4>
-                      <p className="text-sm text-muted-foreground">
-                        {addon.description || 'Extra credits for your account'}
-                      </p>
+                      {addon.description && <p className="text-sm text-muted-foreground">{addon.description}</p>}
                     </div>
                     <div className="rounded-full bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">
                       {addon.credit} credits
@@ -289,7 +287,6 @@ const PricingSection = () => {
                     <span className="text-3xl font-bold">
                       {addon.currency} {addon.price}
                     </span>
-                    <span className="text-sm text-muted-foreground">one time</span>
                   </div>
 
                   <Button className="w-full" onClick={() => handleBuyAddon(addon._id)}>

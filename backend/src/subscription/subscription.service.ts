@@ -26,6 +26,7 @@ import {
 } from './dto/create-subscription-plan.dto';
 import { UserService } from '../user/user.service';
 import { User, UserDocument } from '../user/entities/user.entity';
+import { getSubscriptionPlanPrice } from './subscription-price';
 
 type StripeCheckoutSession = {
   id: string;
@@ -211,7 +212,7 @@ export class SubscriptionPlanService {
 
     params.append(
       'line_items[0][price_data][unit_amount]',
-      String(Math.round(Number(plan.discount_price ?? plan.price) * 100)),
+      String(Math.round(getSubscriptionPlanPrice(plan as SubscriptionPlan) * 100)),
     );
     params.append('line_items[0][quantity]', '1');
 
@@ -265,7 +266,7 @@ export class SubscriptionPlanService {
     userId: string,
     credit: number,
   ) {
-    const amount = Math.round(Number(plan.discount_price ?? plan.price) * 100);
+    const amount = Math.round(getSubscriptionPlanPrice(plan as SubscriptionPlan) * 100);
     if (!amount || amount < 1) {
       throw new HttpException('Invalid plan price', 400);
     }
@@ -529,7 +530,7 @@ export class SubscriptionPlanService {
         $set: {
           planId: (plan as any)._id,
           userId,
-          price: Number(plan.discount_price ?? plan.price),
+          price: getSubscriptionPlanPrice(plan),
           currency: plan.currency || 'USD',
           billingUnit: plan.billingUnit || BillingUnit.PER_MONTH,
           credit,
@@ -589,7 +590,7 @@ export class SubscriptionPlanService {
         $set: {
           planId: (plan as any)._id,
           userId,
-          price: Number(plan.discount_price ?? plan.price),
+          price: getSubscriptionPlanPrice(plan),
           currency: plan.currency || 'USD',
           billingUnit: plan.billingUnit || BillingUnit.PER_MONTH,
           credit,

@@ -40,12 +40,16 @@
   display: flex;
   min-height: 100px;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   overflow: hidden;
   padding: 22px 20px;
   background: linear-gradient(110deg, var(--membership-start), var(--membership-end));
   color: var(--membership-ink);
 }
 .membership-card__header h3 {
+  min-width: 0;
+  overflow-wrap: anywhere;
   position: relative;
   z-index: 1;
   margin: 0;
@@ -54,20 +58,13 @@
   letter-spacing: -.025em;
   line-height: 1.2;
 }
-.membership-card__watermark {
-  position: absolute;
-  right: 18px;
-  bottom: -19px;
-  z-index: -1;
-  color: #fff;
-  font-size: 100px;
-  font-weight: 800;
-  font-style: italic;
-  line-height: 1;
-  letter-spacing: -.08em;
-  opacity: .48;
-  pointer-events: none;
-  user-select: none;
+.membership-card__badge {
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #ffffff80;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 700;
 }
 .membership-card__body { padding: 24px 20px 28px; }
 .membership-card__price {
@@ -82,15 +79,13 @@
 .membership-card__currency,
 .membership-card__period { font-size: 23px; }
 .membership-card__price strong { font-size: 36px; font-weight: 800; }
-.membership-card__annual {
-  min-height: 20px;
+.membership-card__description {
   margin-top: 12px;
   font-size: 12px;
   font-weight: 650;
   line-height: 1.6;
 }
-.membership-card__annual strong { font-size: 15px; }
-.membership-card__savings { display: inline-block; color: #e97100; }
+.membership-card__original-price { margin-top: 8px; color: #626774; font-size: 13px; }
 .membership-card__actions { display: flex; gap: 8px; margin-block: 18px 24px; }
 .membership-card__button {
   display: flex;
@@ -108,8 +103,7 @@
   text-align: center;
   transition: filter 150ms ease;
 }
-.membership-card__button--yearly { background: #f0f2f9; color: #171922; }
-.membership-card__button--monthly {
+.membership-card__button--purchase {
   background: linear-gradient(110deg, var(--membership-start), var(--membership-end));
   color: var(--membership-ink);
 }
@@ -133,12 +127,9 @@
   color: #3071ff;
 }
 .membership-card__highlight strong { font-weight: 800; }
-.membership-card__highlight--storage strong { color: #3071ff; }
 .membership-card__highlight--credits .membership-card__icon { color: #ff9c12; }
 .membership-card__group-title h4 { font-size: inherit; font-weight: 500; letter-spacing: 0; }
 .membership-card__group--album .membership-card__icon { color: #ffb044; }
-.membership-card__group--referral .membership-card__icon { color: #ff6446; }
-.membership-card__group--referral h4 { font-weight: 800; }
 .membership-card__list {
   display: grid;
   gap: 7px;
@@ -156,7 +147,6 @@
 }
 @container (min-width: 1020px) {
   .membership-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .membership-card { min-height: 790px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .membership-card__button { transition: none; }

@@ -15,6 +15,7 @@ export const limitMapping = {
   "credit": "Plan Credits",
   "photos.monthly": "Monthly Photo Upload Limit",
   "events.active": "Max Active Events",
+  "photographers.max": "Maximum Photographers",
   "albums.categories": "Categories Per Album",
   "storage.gb": "PiuCloud Storage (GB)",
   "notifications.email": "Email deliveries included",

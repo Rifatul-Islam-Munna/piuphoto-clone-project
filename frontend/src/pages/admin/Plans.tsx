@@ -36,6 +36,7 @@ import AdminLayout from "./AdminLayout";
 import { featureMapping, limitMapping, getFeatureDescription, getLimitDescription } from "@/lib/constants/features";
 import { useQueryWrapper } from "@/api-hooks/react-query-wrapper";
 import { useCommonMutationApi } from "@/api-hooks/use-api-mutation";
+import { getPlanPrice } from "@/lib/pricing-plans";
 
 type SubscriptionPlan = {
   _id: string;
@@ -267,7 +268,7 @@ export default function Plans() {
       billingUnit,
       isActive,
       permissions: Object.entries(limits)
-        .filter(([, value]) => value > 0)
+        .filter(([, value]) => Number.isFinite(value))
         .map(([key, value]) => ({ key, value })),
     };
 
@@ -334,9 +335,9 @@ export default function Plans() {
                 <CardContent>
                   <div className="mb-4 flex items-baseline gap-2">
                     <span className="text-3xl font-bold">
-                      {plan.currency} {plan.discount_price || plan.price}
+                      {plan.currency} {getPlanPrice(plan)}
                     </span>
-                    {plan.discount_price && (
+                    {getPlanPrice(plan) < plan.price && (
                       <span className="text-sm text-muted-foreground line-through">
                         {plan.currency} {plan.price}
                       </span>
@@ -444,9 +445,11 @@ export default function Plans() {
                   <Input
                     id="price"
                     type="number"
+                    min="0"
+                    step="0.01"
                     value={formData.price}
                     onChange={(event) =>
-                      setFormData({ ...formData, price: parseInt(event.target.value, 10) || 0 })
+                      setFormData({ ...formData, price: parseFloat(event.target.value) || 0 })
                     }
                   />
                 </div>
@@ -455,9 +458,12 @@ export default function Plans() {
                   <Input
                     id="discount_price"
                     type="number"
-                    value={formData.discount_price}
+                    min="0"
+                    step="0.01"
+                    placeholder="No discount"
+                    value={formData.discount_price || ""}
                     onChange={(event) =>
-                      setFormData({ ...formData, discount_price: parseInt(event.target.value, 10) || 0 })
+                      setFormData({ ...formData, discount_price: parseFloat(event.target.value) || 0 })
                     }
                   />
                 </div>
@@ -545,7 +551,7 @@ export default function Plans() {
                         type="number"
                         placeholder="0"
                         className="h-8"
-                        value={formData.limits[key] || ""}
+                        value={formData.limits[key] ?? ""}
                         onChange={(event) => handleLimitChange(key, event.target.value)}
                       />
                     </div>
