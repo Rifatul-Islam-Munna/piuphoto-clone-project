@@ -6,29 +6,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import PricingCard from './PricingCard';
 import { Button } from '@/components/ui/button';
-import { getFeatureDescription, getLimitDescription } from '@/lib/constants/features';
+import { groupMembershipPlans, type SubscriptionPlan } from '@/lib/pricing-plans';
 import { useQueryWrapper } from '@/api-hooks/react-query-wrapper';
 import { GetRequestAxios, PostRequestAxios } from '@/api-hooks/api-hooks';
-
-type PlanPermission =
-  | { key?: string; value?: number | string }
-  | Record<string, unknown>;
-
-type Plan = {
-  _id: string;
-  title: string;
-  description?: string;
-  price: number;
-  discount_price?: number;
-  features: string[];
-  permissions?: PlanPermission[];
-  isPopular: boolean;
-  billingUnit: 'PER_MONTH' | 'PER_YEAR';
-  currency?: string;
-};
+import './pricing.css';
 
 type PlansResponse = {
-  data: Plan[];
+  data: SubscriptionPlan[];
 };
 
 type Addon = {
@@ -45,44 +29,10 @@ type AddonsResponse = {
   data: Addon[];
 };
 
-const tabOptions = [
-  { label: 'Monthly', value: 'PER_MONTH' as const },
-  { label: 'Yearly', value: 'PER_YEAR' as const },
-];
-
-const getTierFromTitle = (title: string) => {
-  const normalized = title.toLowerCase();
-
-  if (normalized.includes('platinum')) return 'platinum' as const;
-  if (normalized.includes('gold')) return 'gold' as const;
-  return 'silver' as const;
-};
-
-const normalizePermissions = (permissions: PlanPermission[] = []) => {
-  const normalized: string[] = [];
-
-  permissions.forEach((permission) => {
-    if (permission?.key && permission.value !== undefined && permission.value !== null) {
-      normalized.push(`${getLimitDescription(String(permission.key))}: ${permission.value}`);
-      return;
-    }
-
-    Object.entries(permission || {}).forEach(([key, value]) => {
-      if (key === '_id' || key === 'id' || value === undefined || value === null) {
-        return;
-      }
-
-      normalized.push(`${getLimitDescription(key)}: ${value}`);
-    });
-  });
-
-  return normalized;
-};
-
 const PricingSection = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [billingUnit, setBillingUnit] = useState<'PER_MONTH' | 'PER_YEAR'>('PER_MONTH');
+  const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
 
   const { data: plansData, isLoading, isError: plansError, refetch: refetchPlans } = useQueryWrapper<PlansResponse>(
@@ -210,44 +160,10 @@ const PricingSection = () => {
       });
   }, [isVerifying, searchParams, setSearchParams]);
 
-  const groupedPlans = useMemo(() => {
-    const apiPlans = plansData?.data || [];
-
-    const next = {
-      PER_MONTH: [] as Array<Record<string, unknown>>,
-      PER_YEAR: [] as Array<Record<string, unknown>>,
-    };
-
-    apiPlans.forEach((plan) => {
-      const mappedPlan = {
-        _id: plan._id,
-        tier: getTierFromTitle(plan.title),
-        badge: plan.title?.toUpperCase() || 'PLAN',
-        price: String(plan.discount_price ?? plan.price ?? 0),
-        originalPrice:
-          plan.discount_price !== undefined &&
-          plan.discount_price !== null &&
-          Number(plan.discount_price) !== Number(plan.price)
-            ? String(plan.price ?? 0)
-            : undefined,
-        currency: plan.currency === 'USD' ? '$' : `${plan.currency || '$'} `,
-        period: plan.billingUnit === 'PER_YEAR' ? '/year' : '/month',
-        features: [
-          ...((plan.features || []).map((feature) => getFeatureDescription(feature))),
-          ...normalizePermissions(plan.permissions || []),
-        ],
-        highlighted: plan.isPopular,
-      };
-
-      next[plan.billingUnit || 'PER_MONTH'].push(mappedPlan);
-    });
-
-    return next;
-  }, [plansData]);
-
-  const visiblePlans = groupedPlans[billingUnit];
+  const visiblePlans = useMemo(() => groupMembershipPlans(plansData?.data || []), [plansData]);
 
   const handleBuyNow = async (planId: string) => {
+    if (pendingPlanId) return;
     const token = localStorage.getItem('access_token');
 
     if (!token) {
@@ -256,21 +172,28 @@ const PricingSection = () => {
       return;
     }
 
-    const [response, error] = await PostRequestAxios<{
-      message: string;
-      data: { sessionId: string; url: string };
-    }>(
-      '/subscription-plan/create-checkout-session',
-      { id: planId },
-      { withToken: true, withCredentials: true },
-    );
+    setPendingPlanId(planId);
+    try {
+      const [response, error] = await PostRequestAxios<{
+        message: string;
+        data: { sessionId: string; url: string };
+      }>(
+        '/subscription-plan/create-checkout-session',
+        { id: planId },
+        { withToken: true, withCredentials: true },
+      );
 
-    if (error || !response?.data?.url) {
-      toast.error(error?.message || 'Failed to start plan checkout');
-      return;
+      if (error || !response?.data?.url) {
+        toast.error(error?.message || 'Failed to start plan checkout');
+        return;
+      }
+
+      window.location.href = response.data.url;
+    } catch {
+      toast.error('Failed to start plan checkout');
+    } finally {
+      setPendingPlanId(null);
     }
-
-    window.location.href = response.data.url;
   };
 
   const handleBuyAddon = async (addonId: string) => {
@@ -300,31 +223,15 @@ const PricingSection = () => {
   };
 
   return (
-    <section id="pricing" className="section-padding bg-card">
-      <div className="container-custom">
-        <div className="mb-16 text-center">
-          <h2 className="mb-4 text-3xl font-bold text-foreground md:text-4xl">
+    <section id="pricing" className="scroll-mt-24 bg-card py-14 sm:py-20" aria-labelledby="membership-heading">
+      <div className="membership-pricing__container">
+        <div className="mb-10 text-center sm:mb-12">
+          <h2 id="membership-heading" className="mb-4 text-3xl font-bold text-foreground md:text-4xl">
             Subscription plans
           </h2>
           <p className="mx-auto max-w-2xl text-lg text-muted-foreground">
-            Compare the currently available plans by billing period.
+            More room for your photos. More possibilities for your business.
           </p>
-        </div>
-
-        <div className="mb-10 flex justify-center">
-          <div className="inline-flex rounded-full border border-border bg-muted p-1">
-            {tabOptions.map((tab) => (
-              <Button
-                key={tab.value}
-                type="button"
-                variant={billingUnit === tab.value ? 'default' : 'ghost'}
-                className="rounded-full px-6"
-                onClick={() => setBillingUnit(tab.value)}
-              >
-                {tab.label}
-              </Button>
-            ))}
-          </div>
         </div>
 
         {isLoading ? (
@@ -332,23 +239,17 @@ const PricingSection = () => {
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          plansError ? <div className="rounded-xl border bg-background p-8 text-center"><p>Plans could not be loaded.</p><Button variant="outline" onClick={() => refetchPlans()} className="mt-3">Retry</Button></div> : visiblePlans.length === 0 ? <div className="rounded-xl border bg-background p-8 text-center text-muted-foreground">No active {billingUnit === 'PER_MONTH' ? 'monthly' : 'yearly'} plans are published yet.</div> : <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 md:grid-cols-3">
-            {visiblePlans.map((plan: any) => (
+          plansError ? <div className="rounded-xl border bg-background p-8 text-center"><p>Plans could not be loaded.</p><Button variant="outline" onClick={() => refetchPlans()} className="mt-3">Retry</Button></div> : visiblePlans.length === 0 ? <div className="rounded-xl border bg-background p-8 text-center text-muted-foreground">No active plans are published yet.</div> : <div className="membership-plans"><div className="membership-grid">
+            {visiblePlans.map((plan, index) => (
               <PricingCard
-                key={plan._id}
-                tier={plan.tier}
-                badge={plan.badge}
-                price={plan.price}
-                originalPrice={plan.originalPrice as string | undefined}
-                currency={plan.currency}
-                period={plan.period}
-                features={plan.features}
-                highlighted={plan.highlighted}
-                buttonText="Buy Now"
-                onBuyNow={() => handleBuyNow(plan._id)}
+                key={plan.monthly?._id || plan.yearly?._id}
+                plan={plan}
+                colorIndex={index}
+                pendingPlanId={pendingPlanId}
+                onBuyNow={handleBuyNow}
               />
             ))}
-          </div>
+          </div></div>
         )}
 
         <div className="mt-20">

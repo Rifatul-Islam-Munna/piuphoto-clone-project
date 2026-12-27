@@ -1,98 +1,108 @@
+import { BadgePlus, Blocks, Check, Cloud, Coins, Loader2, Monitor, ThumbsUp, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { Check } from "lucide-react";
+import { getPlanFeatures, getPlanPrice, getYearlySavings, type MembershipPlan } from "@/lib/pricing-plans";
 
 interface PricingCardProps {
-  tier: "silver" | "gold" | "platinum";
-  badge: string;
-  price: string;
-  originalPrice?: string;
-  currency?: string;
-  period?: string;
-  features: string[];
-  highlighted?: boolean;
-  className?: string;
+  plan: MembershipPlan;
+  colorIndex?: number;
+  pendingPlanId: string | null;
+  onBuyNow: (planId: string) => void;
 }
 
-const tierStyles = {
-  silver: {
-    accent: "border-l-4 border-l-secondary",
-    button: "blue" as const,
-    badgeBg: "bg-card-yellow text-primary",
-  },
-  gold: {
-    accent: "border-l-4 border-l-secondary",
-    button: "orange" as const,
-    badgeBg: "bg-orange-100 text-orange-700",
-  },
-  platinum: {
-    accent: "border-l-4 border-l-primary",
-    button: "default" as const,
-    badgeBg: "bg-card-pink text-primary",
-  },
-};
+const highlightIcons = { storage: Cloud, credits: Coins, photographers: Users };
+const groupIcons = { album: Blocks, branding: Monitor, referral: ThumbsUp };
+const cardAccents = ["blue", "amber", "violet"] as const;
 
-const PricingCard = ({
-  tier,
-  badge,
-  price,
-  originalPrice,
-  currency = "$",
-  period = "/month",
-  features,
-  highlighted = false,
-  className,
-  buttonText = "Get started",
-  onBuyNow,
-}: PricingCardProps & { buttonText?: string; onBuyNow?: () => void }) => {
-  const styles = tierStyles[tier];
+export default function PricingCard({ plan, colorIndex = 0, pendingPlanId, onBuyNow }: PricingCardProps) {
+  const selected = plan.monthly || plan.yearly;
+  if (!selected) return null;
+
+  const { highlights, groups } = getPlanFeatures(selected);
+  const savings = getYearlySavings(plan);
+  const currency = selected.currency || "USD";
+  const monthlyPrice = plan.monthly && getPlanPrice(plan.monthly);
+  const yearlyPrice = plan.yearly && getPlanPrice(plan.yearly);
+  const displayPrice = monthlyPrice ?? getPlanPrice(selected);
+  const popular = plan.monthly?.isPopular || plan.yearly?.isPopular;
+  const isPending = pendingPlanId !== null && (pendingPlanId === plan.monthly?._id || pendingPlanId === plan.yearly?._id);
 
   return (
-    <div
-      className={cn(
-        "bg-card rounded-xl border border-border p-6 card-hover",
-        styles.accent,
-        highlighted && "border-2 border-primary/30 scale-105",
-        className
-      )}
-    >
-      <div className={cn("inline-block px-3 py-1 rounded-full text-xs font-semibold mb-4", styles.badgeBg)}>
-        {badge}
-      </div>
-      
-      <div className="mb-6">
-        <p className="text-sm text-muted-foreground mb-1">starts from:</p>
-        {originalPrice && originalPrice !== price ? (
-          <div className="mb-1 text-sm text-muted-foreground line-through">
-            {currency}{originalPrice}{period}
-          </div>
-        ) : null}
-        <div className="flex items-baseline gap-1">
-          <span className="text-3xl font-bold text-foreground">{currency}{price}</span>
-          <span className="text-muted-foreground">{period}</span>
+    <article className={cn("membership-card", `membership-card--${cardAccents[colorIndex % cardAccents.length]}`)} aria-label={plan.title}>
+      <header className="membership-card__header">
+        <h3>{plan.title}</h3>
+        <span className="membership-card__watermark" aria-hidden="true">VIP</span>
+        {popular && <span className="sr-only">Popular plan</span>}
+      </header>
+
+      <div className="membership-card__body">
+        <div className="membership-card__pricing">
+          <p className="membership-card__price">
+            <span className="membership-card__currency">{currency}</span>
+            <strong>{displayPrice.toFixed(2)}</strong>
+            <span className="membership-card__period">/{plan.monthly ? "month" : "year"}</span>
+          </p>
+          <p className="membership-card__annual">
+            {plan.monthly && yearlyPrice != null ? <>
+              Or {currency} <strong>{yearlyPrice.toFixed(2)}</strong>/year
+              {savings > 0 && <span className="membership-card__savings"> (Save {currency} {savings.toFixed(2)})</span>}
+            </> : selected.description || (plan.monthly ? "Billed monthly" : "Billed yearly")}
+          </p>
+        </div>
+
+        <div className="membership-card__actions">
+          {plan.yearly && <button
+            type="button"
+            className="membership-card__button membership-card__button--yearly"
+            disabled={pendingPlanId !== null}
+            aria-label={`Buy ${plan.title} yearly plan`}
+            onClick={() => onBuyNow(plan.yearly!._id)}
+          >
+            {pendingPlanId === plan.yearly._id && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+            Yearly Plan
+          </button>}
+          {plan.monthly && <button
+            type="button"
+            className="membership-card__button membership-card__button--monthly"
+            disabled={pendingPlanId !== null}
+            aria-label={`Buy ${plan.title} monthly subscription`}
+            onClick={() => onBuyNow(plan.monthly!._id)}
+          >
+            {pendingPlanId === plan.monthly._id && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+            Monthly Subscription
+          </button>}
+        </div>
+
+        <div className="membership-card__features" aria-busy={isPending}>
+          {highlights.map((highlight) => {
+            const Icon = highlightIcons[highlight.kind];
+            return <div key={highlight.kind} className={cn("membership-card__highlight", `membership-card__highlight--${highlight.kind}`)}>
+              <Icon className="membership-card__icon" aria-hidden="true" strokeWidth={2.5} />
+              <p>{highlight.kind === "credits" && "Receive "}<strong>{highlight.value}</strong> {highlight.label}</p>
+            </div>;
+          })}
+
+          {groups.map((group) => {
+            const Icon = groupIcons[group.kind];
+            return <div key={group.kind} className={cn("membership-card__group", `membership-card__group--${group.kind}`)}>
+              <div className="membership-card__group-title">
+                <Icon className="membership-card__icon" aria-hidden="true" strokeWidth={2.5} />
+                <h4>{group.title}</h4>
+              </div>
+              <ul className="membership-card__list">
+                {group.items.map((feature, index) => <li key={`${feature}-${index}`}>
+                  <Check aria-hidden="true" strokeWidth={2.5} />
+                  <span>{feature}</span>
+                </li>)}
+              </ul>
+            </div>;
+          })}
+
+          {!highlights.length && !groups.length && <div className="membership-card__highlight">
+            <BadgePlus className="membership-card__icon" aria-hidden="true" />
+            <p>{selected.description || "Plan details coming soon."}</p>
+          </div>}
         </div>
       </div>
-
-      <ul className="space-y-3 mb-8">
-        {features.map((feature, index) => (
-          <li key={index} className="flex items-start gap-3">
-            <Check className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-            <span className="text-sm text-foreground">{feature}</span>
-          </li>
-        ))}
-      </ul>
-
-      {onBuyNow ? (
-        <Button variant={styles.button} className="w-full" size="lg" onClick={onBuyNow}>
-          {buttonText}
-        </Button>
-      ) : (
-        <Button variant={styles.button} className="w-full" size="lg">
-          {buttonText}
-        </Button>
-      )}
-    </div>
+    </article>
   );
-};
-
-export default PricingCard;
+}
