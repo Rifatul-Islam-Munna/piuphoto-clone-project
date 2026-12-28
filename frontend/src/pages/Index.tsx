@@ -10,7 +10,6 @@ import ConnectionSection from "@/components/landing/ConnectionSection";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ArrowRight } from "lucide-react";
-import TrustedBySection from "@/components/landing/TrustedBySection";
 import CaseStudySection from "@/components/landing/CaseStudySection";
 import NewsroomSection from "@/components/landing/NewsroomSection";
 import FinalCTASection from "@/components/landing/FinalCTASection";
@@ -49,7 +48,6 @@ const Index = () => {
         <APISection />
         <ConnectionSection />
         <section id="pricing" className="section-padding bg-card"><div className="container-custom flex flex-col items-center gap-4 text-center"><h2 className="text-3xl font-bold">Plans for your photography workflow</h2><p className="max-w-lg text-muted-foreground">Compare current subscription plans and credit packages on our dedicated pricing page.</p><Button asChild><Link to="/pricing" className="gap-2">View pricing <ArrowRight className="size-4" /></Link></Button></div></section>
-        <TrustedBySection />
         <CaseStudySection />
         <NewsroomSection />
         <FinalCTASection />
